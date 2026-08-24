@@ -1,0 +1,90 @@
+server:
+  port: 8090
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+
+spring:
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 10MB
+      max-request-size: 20MB
+  application:
+    name: maket-admin
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yaml
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:}
+      config:
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:}
+        file-extension: yaml
+        import-check:
+          enabled: false
+    sentinel:
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:localhost:8858}
+      eager: true
+    openfeign:
+      sentinel:
+        enabled: true
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    druid:
+      # 主库（写操作：管理员操作/审计日志/文件元数据）
+      master:
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3307}/maket_admin?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false
+        username: ${MYSQL_USER:root}
+        password: ${MYSQL_PASSWORD:root}
+      # 从库（读操作：后台查询/报表统计/审计日志查询）
+      slave:
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        url: jdbc:mysql://${MYSQL_SLAVE_HOST:${MYSQL_HOST:localhost}}:${MYSQL_SLAVE_PORT:${MYSQL_PORT:3307}}/maket_admin?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false
+        username: ${MYSQL_USER:root}
+        password: ${MYSQL_PASSWORD:root}
+      initial-size: 10
+      min-idle: 10
+      max-active: 100
+      max-wait: 60000
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:root}
+      database: 10
+      # Lettuce 连接池配置（高并发优化）
+      lettuce:
+        pool:
+          max-active: 100   # 连接池最大连接数（默认8，高并发偏小）
+          max-idle: 50      # 最大空闲连接
+          min-idle: 20      # 最小空闲连接
+          max-wait: 5s      # 获取连接最大等待时间
+        shutdown-timeout: 200ms
+      timeout: 3s           # 命令超时
+      connect-timeout: 3s   # 建连超时
+
+mybatis-plus:
+  global-config:
+    db-config:
+      id-type: assign_id
+      logic-delete-field: deleted
+
+sa-token:
+  token-name: satoken
+  timeout: 86400
+  active-timeout: 1800
+  is-concurrent: true
+  is-share: true
+  token-style: uuid
+  is-log: false
+
+knife4j:
+  enable: true

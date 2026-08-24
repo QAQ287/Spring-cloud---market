@@ -1,0 +1,361 @@
+version: '3.8'
+
+services:
+  # MySQL数据库
+  mysql:
+    image: mysql:8.0
+    container_name: maket-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: maket_user
+    ports:
+      - "3306:3306"
+    volumes:
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - mysql-data:/var/lib/mysql
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    networks:
+      - maket-network
+
+  # Redis缓存
+  redis:
+    image: redis:7-alpine
+    container_name: maket-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+    networks:
+      - maket-network
+
+  # Elasticsearch搜索引擎
+  elasticsearch:
+    image: elasticsearch:8.12.2
+    container_name: maket-es
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=false
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    networks:
+      - maket-network
+
+  # Nacos注册中心+配置中心
+  nacos:
+    image: nacos/nacos-server:v2.3.0
+    container_name: maket-nacos
+    environment:
+      MODE: standalone
+      SPRING_DATASOURCE_PLATFORM: mysql
+      MYSQL_SERVICE_HOST: mysql
+      MYSQL_SERVICE_PORT: 3306
+      MYSQL_SERVICE_DB_NAME: nacos_config
+      MYSQL_SERVICE_USER: root
+      MYSQL_SERVICE_PASSWORD: root
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+    depends_on:
+      - mysql
+    networks:
+      - maket-network
+
+  # RocketMQ消息队列
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.1.4
+    container_name: maket-rocketmq-namesrv
+    command: sh mqnamesrv
+    ports:
+      - "9876:9876"
+    networks:
+      - maket-network
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.1.4
+    container_name: maket-rocketmq-broker
+    command: sh mqbroker -n rocketmq-namesrv:9876 -c /home/rocketmq/rocketmq-5.1.4/conf/broker.conf
+    ports:
+      - "10911:10911"
+      - "10909:10909"
+    environment:
+      NAMESRV_ADDR: rocketmq-namesrv:9876
+    volumes:
+      - ./broker.conf:/home/rocketmq/rocketmq-5.1.4/conf/broker.conf
+    depends_on:
+      - rocketmq-namesrv
+    networks:
+      - maket-network
+
+  rocketmq-console:
+    image: apacherocketmq/rocketmq-dashboard:latest
+    container_name: maket-rocketmq-console
+    ports:
+      - "8088:8080"
+    environment:
+      JAVA_OPTS: "-Drocketmq.namesrv.addr=rocketmq-namesrv:9876 -Dcom.rocketmq.sendMessageWithVIPChannel=false"
+    depends_on:
+      - rocketmq-namesrv
+    networks:
+      - maket-network
+
+  # Sentinel流量控制
+  sentinel:
+    image: bladex/sentinel-dashboard:1.8.6
+    container_name: maket-sentinel
+    ports:
+      - "8858:8858"
+    networks:
+      - maket-network
+
+  # API网关
+  maket-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
+    container_name: maket-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      NACOS_ADDR: nacos:8848
+      SENTINEL_DASHBOARD: sentinel:8858
+      REDIS_HOST: redis
+      ROCKETMQ_ADDR: rocketmq-namesrv:9876
+    depends_on:
+      - nacos
+      - redis
+      - rocketmq-namesrv
+    networks:
+      - maket-network
+
+  # 认证服务
+  maket-auth:
+    build:
+      context: .
+      dockerfile: Dockerfile.auth
+    container_name: maket-auth
+    ports:
+      - "8081:8081"
+    environment:
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: root
+      REDIS_HOST: redis
+      ROCKETMQ_ADDR: rocketmq-namesrv:9876
+    depends_on:
+      - mysql
+      - redis
+      - nacos
+    networks:
+      - maket-network
+
+  # 用户服务
+  maket-user:
+    build:
+      context: .
+      dockerfile: Dockerfile.user
+    container_name: maket-user
+    ports:
+      - "8082:8082"
+    environment:
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+    depends_on:
+      - mysql
+      - redis
+      - nacos
+    networks:
+      - maket-network
+
+  # 商品服务
+  maket-product:
+    build:
+      context: .
+      dockerfile: Dockerfile.product
+    container_name: maket-product
+    ports:
+      - "8083:8083"
+    environment:
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+    depends_on:
+      - mysql
+      - redis
+      - nacos
+    networks:
+      - maket-network
+
+  # 搜索服务
+  maket-search:
+    build:
+      context: .
+      dockerfile: Dockerfile.search
+    container_name: maket-search
+    ports:
+      - "8084:8084"
+    environment:
+      NACOS_ADDR: nacos:8848
+      ES_HOST: elasticsearch
+      REDIS_HOST: redis
+    depends_on:
+      - elasticsearch
+      - redis
+      - nacos
+    networks:
+      - maket-network
+
+  # 购物车服务
+  maket-cart:
+    build:
+      context: .
+      dockerfile: Dockerfile.cart
+    container_name: maket-cart
+    ports:
+      - "8085:8085"
+    environment:
+      NACOS_ADDR: nacos:8848
+      REDIS_HOST: redis
+    depends_on:
+      - redis
+      - nacos
+    networks:
+      - maket-network
+
+  # 订单服务
+  maket-order:
+    build:
+      context: .
+      dockerfile: Dockerfile.order
+    container_name: maket-order
+    ports:
+      - "8086:8086"
+    environment:
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+      ROCKETMQ_ADDR: rocketmq-namesrv:9876
+    depends_on:
+      - mysql
+      - redis
+      - rocketmq-namesrv
+      - nacos
+    networks:
+      - maket-network
+
+  # 支付服务
+  maket-pay:
+    build:
+      context: .
+      dockerfile: Dockerfile.pay
+    container_name: maket-pay
+    ports:
+      - "8087:8087"
+    environment:
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+      ROCKETMQ_ADDR: rocketmq-namesrv:9876
+    depends_on:
+      - mysql
+      - redis
+      - rocketmq-namesrv
+      - nacos
+    networks:
+      - maket-network
+
+  # 营销服务
+  maket-marketing:
+    build:
+      context: .
+      dockerfile: Dockerfile.marketing
+    container_name: maket-marketing
+    ports:
+      - "8088:8092"
+    environment:
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+      ROCKETMQ_ADDR: rocketmq-namesrv:9876
+    depends_on:
+      - mysql
+      - redis
+      - rocketmq-namesrv
+      - nacos
+    networks:
+      - maket-network
+
+  # 商家服务
+  maket-store:
+    build:
+      context: .
+      dockerfile: Dockerfile.store
+    container_name: maket-store
+    ports:
+      - "8089:8089"
+    environment:
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+    depends_on:
+      - mysql
+      - redis
+      - nacos
+    networks:
+      - maket-network
+
+  # 运营后台
+  maket-admin:
+    build:
+      context: .
+      dockerfile: Dockerfile.admin
+    container_name: maket-admin
+    ports:
+      - "8090:8090"
+    environment:
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+    depends_on:
+      - mysql
+      - redis
+      - nacos
+    networks:
+      - maket-network
+
+  # 消息服务
+  maket-message:
+    build:
+      context: .
+      dockerfile: Dockerfile.message
+    container_name: maket-message
+    ports:
+      - "8091:8091"
+    environment:
+      NACOS_ADDR: nacos:8848
+      MYSQL_HOST: mysql
+      REDIS_HOST: redis
+      ROCKETMQ_ADDR: rocketmq-namesrv:9876
+    depends_on:
+      - mysql
+      - redis
+      - rocketmq-namesrv
+      - nacos
+    networks:
+      - maket-network
+
+volumes:
+  mysql-data:
+  redis-data:
+  es-data:
+
+networks:
+  maket-network:
+    driver: bridge

@@ -1,0 +1,3 @@
+-- Maket platform database init script (placeholder)
+-- Schema and seed data are managed by individual init_*.sql files in this directory.
+-- Run them manually against the maket_* databases after the first container start.

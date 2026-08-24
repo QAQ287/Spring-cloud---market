@@ -1,0 +1,5 @@
+FROM openjdk:17-slim
+WORKDIR /app
+COPY maket-pay/target/maket-pay-1.0.0.jar app.jar
+EXPOSE 8087
+ENTRYPOINT ["java", "-jar", "app.jar"]

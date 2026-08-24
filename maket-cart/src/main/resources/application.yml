@@ -1,0 +1,61 @@
+server:
+  port: 8085
+
+# 禁用读写分离路由，购物车服务不需要数据库
+datasource:
+  routing:
+    enabled: false
+
+spring:
+  application:
+    name: maket-cart
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yaml
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:}
+      config:
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:}
+        file-extension: yaml
+        import-check:
+          enabled: false
+    sentinel:
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:localhost:8858}
+      eager: true
+    # 开启 Feign + Sentinel 集成（购物车调用 Product 时降级生效）
+    openfeign:
+      sentinel:
+        enabled: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:root}
+      database: 10
+      # Lettuce 连接池配置（高并发优化，购物车为纯 Redis 服务，连接数提升）
+      lettuce:
+        pool:
+          max-active: 200   # 连接池最大连接数（默认8，高并发偏小）
+          max-idle: 100     # 最大空闲连接
+          min-idle: 30      # 最小空闲连接
+          max-wait: 5s      # 获取连接最大等待时间
+        shutdown-timeout: 200ms
+      timeout: 3s           # 命令超时
+      connect-timeout: 3s   # 建连超时
+
+sa-token:
+  token-name: satoken
+  timeout: 86400
+  active-timeout: 1800
+  is-concurrent: true
+  is-share: true
+  token-style: uuid
+  is-log: false
+
+knife4j:
+  enable: true

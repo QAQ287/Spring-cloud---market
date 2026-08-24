@@ -1,0 +1,156 @@
+server:
+  port: 8080
+
+spring:
+  codec:
+    max-in-memory-size: 10MB
+  application:
+    name: maket-gateway
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yaml
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:}
+      config:
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:}
+        file-extension: yaml
+        import-check:
+          enabled: false
+    gateway:
+      discovery:
+        locator:
+          enabled: true
+          lower-case-service-id: true
+      routes:
+        # 认证服务
+        - id: maket-auth
+          uri: lb://maket-auth
+          predicates:
+            - Path=/api/auth/**
+          filters:
+            - StripPrefix=1
+        # 用户服务
+        - id: maket-user
+          uri: lb://maket-user
+          predicates:
+            - Path=/api/user/**
+          filters:
+            - StripPrefix=1
+        # 商品服务
+        - id: maket-product
+          uri: lb://maket-product
+          predicates:
+            - Path=/api/product/**,/api/category/**,/api/question/**,/api/audit/**
+          filters:
+            - StripPrefix=1
+        # 搜索服务
+        - id: maket-search
+          uri: lb://maket-search
+          predicates:
+            - Path=/api/search/**
+          filters:
+            - StripPrefix=1
+        # 购物车服务
+        - id: maket-cart
+          uri: lb://maket-cart
+          predicates:
+            - Path=/api/cart/**
+          filters:
+            - StripPrefix=1
+        # 订单服务
+        - id: maket-order
+          uri: lb://maket-order
+          predicates:
+            - Path=/api/order/**,/api/logistics/**
+          filters:
+            - StripPrefix=1
+        # 支付服务
+        - id: maket-pay
+          uri: lb://maket-pay
+          predicates:
+            - Path=/api/pay/**
+          filters:
+            - StripPrefix=1
+        # 营销服务
+        - id: maket-marketing
+          uri: lb://maket-marketing
+          predicates:
+            - Path=/api/marketing/**,/api/coupon/**,/api/seckill/**,/api/group-buy/**
+          filters:
+            - StripPrefix=1
+        # 商家服务
+        - id: maket-store
+          uri: lb://maket-store
+          predicates:
+            - Path=/api/store/**,/api/merchant/**
+          filters:
+            - StripPrefix=1
+        # 文件访问代理（通过 admin 服务读取 MinIO，设置正确响应头）
+        - id: maket-file-view
+          uri: lb://maket-admin
+          predicates:
+            - Path=/api/file/view/**
+          filters:
+            - StripPrefix=1
+        # 运营后台服务
+        - id: maket-admin
+          uri: lb://maket-admin
+          predicates:
+            - Path=/api/admin/**,/api/analysis/**,/api/file/upload/**
+          filters:
+            - StripPrefix=1
+        # 消息服务
+        - id: maket-message
+          uri: lb://maket-message
+          predicates:
+            - Path=/api/message/**
+          filters:
+            - StripPrefix=1
+        # 用户扩展服务（会员、积分、行为）
+        - id: maket-user-ext
+          uri: lb://maket-user
+          predicates:
+            - Path=/api/member/**,/api/points/**,/api/behavior/**
+          filters:
+            - StripPrefix=1
+    sentinel:
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:localhost:8858}
+        port: 8719
+      eager: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:root}
+      database: 10
+      # Lettuce 连接池配置（高并发优化）
+      lettuce:
+        pool:
+          max-active: 200   # 网关为入口流量，连接数提升
+          max-idle: 100     # 最大空闲连接
+          min-idle: 30      # 最小空闲连接
+          max-wait: 5s      # 获取连接最大等待时间
+        shutdown-timeout: 200ms
+      timeout: 3s           # 命令超时
+      connect-timeout: 3s   # 建连超时
+
+# Sa-Token 配置
+sa-token:
+  token-name: satoken
+  timeout: 86400
+  active-timeout: 1800
+  is-concurrent: true
+  is-share: true
+  token-style: uuid
+  is-log: false
+
+logging:
+  level:
+    root: INFO
+    com.maket: DEBUG

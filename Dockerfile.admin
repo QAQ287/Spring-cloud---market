@@ -1,0 +1,5 @@
+FROM openjdk:17-slim
+WORKDIR /app
+COPY maket-admin/target/maket-admin-1.0.0.jar app.jar
+EXPOSE 8090
+ENTRYPOINT ["java", "-jar", "app.jar"]

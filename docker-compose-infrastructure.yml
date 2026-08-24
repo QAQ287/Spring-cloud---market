@@ -1,0 +1,129 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: maket-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: maket_user
+    ports:
+      - "3307:3306"
+    volumes:
+      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - mysql-data:/var/lib/mysql
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    networks:
+      - maket-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: maket-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes --requirepass root
+    networks:
+      - maket-network
+
+  elasticsearch:
+    image: elasticsearch:7.17.22
+    container_name: maket-es
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=false
+    ports:
+      - "9200:9200"
+      - "9300:9300"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    networks:
+      - maket-network
+
+  nacos:
+    image: nacos/nacos-server:v2.3.0
+    container_name: maket-nacos
+    environment:
+      MODE: standalone
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+    networks:
+      - maket-network
+
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.1.4
+    container_name: maket-rocketmq-namesrv
+    command: sh mqnamesrv
+    ports:
+      - "9876:9876"
+    networks:
+      - maket-network
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.1.4
+    container_name: maket-rocketmq-broker
+    command: sh mqbroker -n rocketmq-namesrv:9876 -c /home/rocketmq/conf/broker.conf
+    ports:
+      - "10911:10911"
+      - "10909:10909"
+    environment:
+      NAMESRV_ADDR: rocketmq-namesrv:9876
+    volumes:
+      - ./docker/rocketmq/broker.conf:/home/rocketmq/conf/broker.conf
+    depends_on:
+      - rocketmq-namesrv
+    networks:
+      - maket-network
+
+  # rocketmq-console:  # 管理面板，非必需，国内拉取超时时可注释
+  #   image: apacherocketmq/rocketmq-dashboard:latest
+  #   container_name: maket-rocketmq-console
+  #   ports:
+  #     - "18088:8080"
+  #   environment:
+  #     JAVA_OPTS: "-Drocketmq.namesrv.addr=rocketmq-namesrv:9876 -Dcom.rocketmq.sendMessageWithVIPChannel=false"
+  #   depends_on:
+  #     - rocketmq-namesrv
+  #   networks:
+  #     - maket-network
+
+  sentinel:
+    image: bladex/sentinel-dashboard:1.8.6
+    container_name: maket-sentinel
+    ports:
+      - "8858:8858"
+    networks:
+      - maket-network
+
+  minio:
+    image: minio/minio:latest
+    container_name: maket-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      - maket-network
+
+networks:
+  maket-network:
+    driver: bridge
+
+volumes:
+  mysql-data:
+  redis-data:
+  es-data:
+  minio-data:

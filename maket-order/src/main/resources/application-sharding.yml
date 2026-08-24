@@ -1,0 +1,134 @@
+# ===================================================================
+# ShardingSphere 分库分表预案（订单表按 user_id 分表）
+# ===================================================================
+# 启用方式：
+#   1. 在 application.yml 中引入：spring.profiles.active=sharding
+#   2. 在 maket-order/pom.xml 中引入 shardingsphere-jdbc 依赖：
+#      <dependency>
+#          <groupId>org.apache.shardingsphere</groupId>
+#          <artifactId>shardingsphere-jdbc</artifactId>
+#      </dependency>
+#   3. 注释掉 application.yml 中的 datasource.druid.master/slave 配置（避免与 ShardingSphere 数据源冲突）
+#   4. 注释掉 DataSourceConfig.java 的 @Configuration（或加 @ConditionalOnProperty 开关）
+#
+# 当前未启用：1k QPS 以下无需分表，单库 + 读写分离已可满足
+# 启用阈值建议：单表订单数据超过 500 万行，或 QPS 持续 > 2k
+# ===================================================================
+
+spring:
+  shardingsphere:
+    # 数据源配置（主从 + 分库分表）
+    datasource:
+      names: ds_master,ds_slave_0,ds_slave_1
+      ds_master:
+        type: com.alibaba.druid.pool.DruidDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        url: jdbc:mysql://${MYSQL_HOST:localhost}:${MYSQL_PORT:3306}/maket_order?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false
+        username: ${MYSQL_USER:root}
+        password: ${MYSQL_PASSWORD:root}
+      ds_slave_0:
+        type: com.alibaba.druid.pool.DruidDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        url: jdbc:mysql://${MYSQL_SLAVE_HOST:${MYSQL_HOST:localhost}}:${MYSQL_SLAVE_PORT:${MYSQL_PORT:3306}}/maket_order?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false
+        username: ${MYSQL_USER:root}
+        password: ${MYSQL_PASSWORD:root}
+      ds_slave_1:
+        type: com.alibaba.druid.pool.DruidDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        url: jdbc:mysql://${MYSQL_SLAVE1_HOST:${MYSQL_SLAVE_HOST:localhost}}:${MYSQL_SLAVE1_PORT:3308}/maket_order?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai&useSSL=false
+        username: ${MYSQL_USER:root}
+        password: ${MYSQL_PASSWORD:root}
+
+    # 读写分离规则（写主库，读自动轮询从库）
+    rules:
+      readwrite-splitting:
+        data-sources:
+          readwrite_ds:
+            write-data-source-name: ds_master
+            read-data-source-names: ds_slave_0,ds_slave_1
+            load-balancer-name: round_robin
+        load-balancers:
+          round_robin:
+            type: ROUND_ROBIN
+
+      # 分片规则：t_order 按 user_id 取模分 4 表
+      sharding:
+        tables:
+          t_order:
+            actual-data-nodes: readwrite_ds.t_order_${0..3}
+            database-strategy:
+              standard:
+                sharding-column: user_id
+                sharding-algorithm-name: order_db_inline
+            table-strategy:
+              standard:
+                sharding-column: user_id
+                sharding-algorithm-name: order_table_inline
+            key-generate-strategy:
+              column: id
+              key-generator-name: snowflake
+          # 订单明细按 order_id 分表（与主表保持分片键一致，避免跨库 join）
+          t_order_item:
+            actual-data-nodes: readwrite_ds.t_order_item_${0..3}
+            database-strategy:
+              standard:
+                sharding-column: order_id
+                sharding-algorithm-name: order_item_db_inline
+            table-strategy:
+              standard:
+                sharding-column: order_id
+                sharding-algorithm-name: order_item_table_inline
+            key-generate-strategy:
+              column: id
+              key-generator-name: snowflake
+        sharding-algorithms:
+          order_db_inline:
+            type: INLINE
+            props:
+              algorithm-expression: ds_${user_id % 2}
+          order_table_inline:
+            type: INLINE
+            props:
+              algorithm-expression: t_order_${user_id % 4}
+          order_item_db_inline:
+            type: INLINE
+            props:
+              algorithm-expression: ds_${order_id % 2}
+          order_item_table_inline:
+            type: INLINE
+            props:
+              algorithm-expression: t_order_item_${order_id % 4}
+        key-generators:
+          snowflake:
+            type: SNOWFLAKE
+            props:
+              worker-id: 1
+
+    props:
+      sql-show: true   # 打印分片 SQL（生产环境关闭）
+
+# ===================================================================
+# 分表 DDL（启用前需手动在主/从库执行以下建表语句）：
+#
+# -- 主表（4 张分表）
+# CREATE TABLE t_order_0 LIKE t_order;
+# CREATE TABLE t_order_1 LIKE t_order;
+# CREATE TABLE t_order_2 LIKE t_order;
+# CREATE TABLE t_order_3 LIKE t_order;
+#
+# -- 明细表（4 张分表）
+# CREATE TABLE t_order_item_0 LIKE t_order_item;
+# CREATE TABLE t_order_item_1 LIKE t_order_item;
+# CREATE TABLE t_order_item_2 LIKE t_order_item;
+# CREATE TABLE t_order_item_3 LIKE t_order_item;
+#
+# -- 历史数据迁移（按 user_id 取模分配到对应分表）
+# INSERT INTO t_order_0 SELECT * FROM t_order WHERE user_id % 4 = 0;
+# INSERT INTO t_order_1 SELECT * FROM t_order WHERE user_id % 4 = 1;
+# INSERT INTO t_order_2 SELECT * FROM t_order WHERE user_id % 4 = 2;
+# INSERT INTO t_order_3 SELECT * FROM t_order WHERE user_id % 4 = 3;
+#
+# -- 迁移完成后删除原表（建议先重命名为 t_order_bak 观察一段时间）
+# RENAME TABLE t_order TO t_order_bak;
+# RENAME TABLE t_order_item TO t_order_item_bak;
+# ===================================================================

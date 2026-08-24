@@ -1,0 +1,67 @@
+server:
+  port: 8090
+
+# 禁用读写分离路由，使用单数据源
+datasource:
+  routing:
+    enabled: false
+
+# 禁用 Caffeine 缓存
+cache:
+  caffeine:
+    enabled: false
+
+spring:
+  application:
+    name: maket-admin
+  config:
+    import: optional:nacos:${spring.application.name}.yaml
+  datasource:
+    driver-class-name: org.h2.Driver
+    url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE
+    username: sa
+    password:
+  h2:
+    console:
+      enabled: true
+  sql:
+    init:
+      schema-locations: classpath:schema.sql
+      mode: always
+  # 禁用 Redis，测试环境不使用
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      database: 9
+      enabled: false
+  autoconfigure:
+    exclude:
+      - org.redisson.spring.starter.RedissonAutoConfigurationV2
+      - com.alibaba.druid.spring.boot3.autoconfigure.DruidDataSourceAutoConfigure
+
+mybatis-plus:
+  global-config:
+    db-config:
+      id-type: assign_id
+      logic-delete-field: deleted
+  db-type: H2
+
+sa-token:
+  token-name: satoken
+  timeout: 86400
+  is-concurrent: true
+  is-share: true
+  token-style: uuid
+  is-log: false
+
+knife4j:
+  enable: false
+
+# 禁用 Redisson
+redisson:
+  enabled: false
+
+spring.cloud.nacos.discovery.enabled: false
+spring.cloud.nacos.config.enabled: false
+spring.cloud.sentinel.enabled: false

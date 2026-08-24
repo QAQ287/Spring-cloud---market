@@ -1,0 +1,5 @@
+FROM openjdk:17-slim
+WORKDIR /app
+COPY maket-message/target/maket-message-1.0.0.jar app.jar
+EXPOSE 8091
+ENTRYPOINT ["java", "-jar", "app.jar"]

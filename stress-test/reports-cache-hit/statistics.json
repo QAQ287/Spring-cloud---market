@@ -1,0 +1,34 @@
+{
+  "GET /api/product/detail/{id}" : {
+    "transaction" : "GET /api/product/detail/{id}",
+    "sampleCount" : 159591,
+    "errorCount" : 0,
+    "errorPct" : 0.0,
+    "meanResTime" : 71.93406269776972,
+    "medianResTime" : 65.0,
+    "minResTime" : 8.0,
+    "maxResTime" : 606.0,
+    "pct1ResTime" : 114.0,
+    "pct2ResTime" : 134.0,
+    "pct3ResTime" : 176.0,
+    "throughput" : 1331.1674229280661,
+    "receivedKBytesPerSec" : 1682.0652156205165,
+    "sentKBytesPerSec" : 337.99172847782927
+  },
+  "Total" : {
+    "transaction" : "Total",
+    "sampleCount" : 159591,
+    "errorCount" : 0,
+    "errorPct" : 0.0,
+    "meanResTime" : 71.93406269776972,
+    "medianResTime" : 65.0,
+    "minResTime" : 8.0,
+    "maxResTime" : 606.0,
+    "pct1ResTime" : 114.0,
+    "pct2ResTime" : 134.0,
+    "pct3ResTime" : 176.0,
+    "throughput" : 1331.1674229280661,
+    "receivedKBytesPerSec" : 1682.0652156205165,
+    "sentKBytesPerSec" : 337.99172847782927
+  }
+}

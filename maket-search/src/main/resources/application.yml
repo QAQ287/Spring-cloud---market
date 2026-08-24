@@ -1,0 +1,74 @@
+server:
+  port: 8084
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+
+# 禁用读写分离路由，搜索服务不需要数据库
+datasource:
+  routing:
+    enabled: false
+
+# 禁用 Caffeine 缓存
+cache:
+  caffeine:
+    enabled: false
+
+spring:
+  application:
+    name: maket-search
+  config:
+    import:
+      - optional:nacos:${spring.application.name}.yaml
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:}
+      config:
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:}
+        file-extension: yaml
+        import-check:
+          enabled: false
+    sentinel:
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:localhost:8858}
+      eager: true
+  elasticsearch:
+    enabled: ${ES_ENABLED:true}
+    uris: ${ES_URI:http://localhost:9200}
+    username: ${ES_USER:}
+    password: ${ES_PASSWORD:}
+  # ES启用时无需排除Elasticsearch自动配置；如需禁用ES，设置ES_ENABLED=false并取消下面exclude注释
+  # autoconfigure:
+  #   exclude:
+  #     - org.springframework.boot.autoconfigure.elasticsearch.ElasticsearchRestClientAutoConfiguration
+  #     - org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchDataAutoConfiguration
+  #     - org.springframework.boot.autoconfigure.data.elasticsearch.ElasticsearchRepositoriesAutoConfiguration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:root}
+      database: 2
+      # Lettuce 连接池配置（高并发优化）
+      lettuce:
+        pool:
+          max-active: 100   # 连接池最大连接数（默认8，高并发偏小）
+          max-idle: 50      # 最大空闲连接
+          min-idle: 20      # 最小空闲连接
+          max-wait: 5s      # 获取连接最大等待时间
+        shutdown-timeout: 200ms
+      timeout: 3s           # 命令超时
+      connect-timeout: 3s   # 建连超时
+
+rocketmq:
+  name-server: ${ROCKETMQ_ADDR:localhost:9876}
+  producer:
+    group: maket-search-group
+
+knife4j:
+  enable: true

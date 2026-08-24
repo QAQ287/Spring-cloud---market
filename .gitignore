@@ -1,0 +1,52 @@
+# =========================
+# Java / Maven
+# =========================
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.log
+*.log.*
+
+# =========================
+# IDE / OS
+# =========================
+.idea/
+*.iml
+.vscode/
+.DS_Store
+cls/
+Thumbs.db
+
+# =========================
+# 个人工具产物（不用上传）
+# =========================
+.agents/
+
+# =========================
+# 临时/调试文件
+# =========================
+tmp/
+temp/
+*.tmp
+jmeter.log
+out.txt
+nohup.out
+*-start.log
+*-error.log
+
+# =========================
+# 一次性数据修复/排查 SQL（不发到仓库）
+# =========================
+sql/update_images.sql
+sql/update_all_images.sql
+sql/fix_*.sql
+sql/query_*.sql
+sql/result.txt
+sql/master_dump.sql
+
+# =========================
+# 个人学习笔记
+# =========================
+docs/

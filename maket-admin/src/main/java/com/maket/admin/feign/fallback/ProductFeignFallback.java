@@ -1,0 +1,47 @@
+package com.maket.admin.feign.fallback;
+
+import com.maket.admin.feign.ProductFeign;
+import com.maket.common.result.R;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.cloud.openfeign.FallbackFactory;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 商品服务 Feign 熔断降级工厂（运营大盘商品统计）
+ * <p>
+ * 触发场景：maket-product 服务不可用 / 调用超时 / 熔断器打开
+ * 降级策略：统计查询返回失败提示，由前端展示降级占位
+ * 注意：降级逻辑严禁再调 Feign，避免循环嵌套
+ */
+@Slf4j
+@Component
+public class ProductFeignFallback implements FallbackFactory<ProductFeign> {
+
+    @Override
+    public ProductFeign create(Throwable cause) {
+        log.error("[FeignFallback] ProductFeign 调用失败，触发降级: {}", cause.getMessage());
+        return new ProductFeign() {
+            @Override
+            public R<Long> getTotalProducts() {
+                log.warn("[FeignFallback] getTotalProducts 降级");
+                return R.fail(503, "商品服务不可用，商品总数查询失败");
+            }
+
+            @Override
+            public R<Long> getTotalSales() {
+                log.warn("[FeignFallback] getTotalSales 降级");
+                return R.fail(503, "商品服务不可用，销售总数查询失败");
+            }
+
+            @Override
+            public R<List<Map<String, Object>>> getCategoryDistribution() {
+                log.warn("[FeignFallback] getCategoryDistribution 降级");
+                return R.fail(503, "商品服务不可用，分类占比查询失败");
+            }
+        };
+    }
+}

@@ -108,7 +108,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { getMerchantProductList, toggleProductStatus, updateProduct, updateProductStock, deleteProduct } from '@/api/merchant'
+import { getMerchantProductList, toggleProductStatus, updateProductStock, deleteProduct } from '@/api/merchant'
 
 const router = useRouter()
 

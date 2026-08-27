@@ -2,4 +2,6 @@ FROM openjdk:17-slim
 WORKDIR /app
 COPY maket-product/target/maket-product-1.0.0.jar app.jar
 EXPOSE 8083
-ENTRYPOINT ["java", "-jar", "app.jar"]
+
+ENV JAVA_OPTS="-Xms128m -Xmx384m"
+ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]

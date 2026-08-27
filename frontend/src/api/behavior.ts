@@ -17,7 +17,8 @@ export type TargetType = 0 | 1 | 2 | 3
  */
 export function recordBehavior(data: {
   behaviorType: BehaviorType
-  targetId: number
+  // 雪花ID超过 JS Number 安全整数时以字符串传输（Jackson 可自动转 Long）
+  targetId: number | string
   targetType: TargetType
   pageUrl?: string
   referrer?: string

@@ -76,7 +76,6 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { activateStaff } from '@/api/admin/staff'
 
 const route = useRoute()

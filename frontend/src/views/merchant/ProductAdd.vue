@@ -388,7 +388,8 @@ const triggerBannerUpload = () => {
     if (target.files?.length) {
       try {
         const res = await uploadProductImage(target.files[0])
-        const url = res.data?.url || res.data
+        const raw = res.data
+        const url = typeof raw === 'string' ? raw : raw?.url
         if (url) {
           const existingUrls = form.bannerImagesStr ? form.bannerImagesStr.split(',').filter(Boolean) : []
           existingUrls.push(url)
@@ -409,7 +410,8 @@ const handleImageUpload = async (e: Event) => {
     uploadingImage.value = true
     try {
       const res = await uploadProductImage(input.files[0])
-      const url = res.data?.url || res.data
+      const raw = res.data
+      const url = typeof raw === 'string' ? raw : raw?.url
       if (url) {
         form.mainImages.push(url)
         ElMessage.success('图片上传成功')

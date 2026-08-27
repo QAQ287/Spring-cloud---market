@@ -6,9 +6,9 @@ import { useUserStore } from '@/stores/user'
  */
 export const tracking = {
   /**
-   * 浏览商品
+   * 浏览商品（兼容 string：雪花ID过大时避免精度丢失，保留字符串传输）
    */
-  viewProduct(productId: number) {
+  viewProduct(productId: number | string) {
     if (!useUserStore().isLogin()) return
     recordBehavior({
       behaviorType: 0,

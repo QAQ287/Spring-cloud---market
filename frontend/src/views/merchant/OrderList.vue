@@ -351,7 +351,7 @@ const confirmDeliver = async () => {
   }
 }
 
-const openAfterSale = (orderSn: string) => {
+const openAfterSale = (_orderSn: string) => {
   router.push('/merchant/order/after-sale')
 }
 

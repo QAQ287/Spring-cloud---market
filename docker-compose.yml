@@ -5,15 +5,16 @@ services:
   mysql:
     image: mysql:8.0
     container_name: maket-mysql
+    restart: always
     environment:
       MYSQL_ROOT_PASSWORD: root
       MYSQL_DATABASE: maket_user
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     volumes:
-      - ./sql/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./sql/master_dump.sql:/docker-entrypoint-initdb.d/init.sql
       - mysql-data:/var/lib/mysql
-    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    command: --default-authentication-plugin=mysql_native_password --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --innodb_buffer_pool_size=1G
     networks:
       - maket-network
 
@@ -21,8 +22,9 @@ services:
   redis:
     image: redis:7-alpine
     container_name: maket-redis
+    restart: always
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis-data:/data
     command: redis-server --appendonly yes
@@ -33,13 +35,13 @@ services:
   elasticsearch:
     image: elasticsearch:8.12.2
     container_name: maket-es
+    restart: always
     environment:
       - discovery.type=single-node
       - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
       - xpack.security.enabled=false
     ports:
-      - "9200:9200"
-      - "9300:9300"
+      - "127.0.0.1:9200:9200"
     volumes:
       - es-data:/usr/share/elasticsearch/data
     networks:
@@ -49,6 +51,7 @@ services:
   nacos:
     image: nacos/nacos-server:v2.3.0
     container_name: maket-nacos
+    restart: always
     environment:
       MODE: standalone
       SPRING_DATASOURCE_PLATFORM: mysql
@@ -58,8 +61,7 @@ services:
       MYSQL_SERVICE_USER: root
       MYSQL_SERVICE_PASSWORD: root
     ports:
-      - "8848:8848"
-      - "9848:9848"
+      - "127.0.0.1:8848:8848"
     depends_on:
       - mysql
     networks:
@@ -69,19 +71,20 @@ services:
   rocketmq-namesrv:
     image: apache/rocketmq:5.1.4
     container_name: maket-rocketmq-namesrv
+    restart: always
     command: sh mqnamesrv
     ports:
-      - "9876:9876"
+      - "127.0.0.1:9876:9876"
     networks:
       - maket-network
 
   rocketmq-broker:
     image: apache/rocketmq:5.1.4
     container_name: maket-rocketmq-broker
+    restart: always
     command: sh mqbroker -n rocketmq-namesrv:9876 -c /home/rocketmq/rocketmq-5.1.4/conf/broker.conf
     ports:
-      - "10911:10911"
-      - "10909:10909"
+      - "127.0.0.1:10911:10911"
     environment:
       NAMESRV_ADDR: rocketmq-namesrv:9876
     volumes:
@@ -91,24 +94,30 @@ services:
     networks:
       - maket-network
 
-  rocketmq-console:
-    image: apacherocketmq/rocketmq-dashboard:latest
-    container_name: maket-rocketmq-console
-    ports:
-      - "8088:8080"
-    environment:
-      JAVA_OPTS: "-Drocketmq.namesrv.addr=rocketmq-namesrv:9876 -Dcom.rocketmq.sendMessageWithVIPChannel=false"
-    depends_on:
-      - rocketmq-namesrv
-    networks:
-      - maket-network
-
   # Sentinel流量控制
   sentinel:
     image: bladex/sentinel-dashboard:1.8.6
     container_name: maket-sentinel
+    restart: always
     ports:
-      - "8858:8858"
+      - "127.0.0.1:8858:8858"
+    networks:
+      - maket-network
+
+  # MinIO对象存储(文件上传)
+  minio:
+    image: minio/minio:latest
+    container_name: maket-minio
+    restart: always
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: admin
+      MINIO_ROOT_PASSWORD: password
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio-data:/data
     networks:
       - maket-network
 
@@ -118,8 +127,9 @@ services:
       context: .
       dockerfile: Dockerfile.gateway
     container_name: maket-gateway
+    restart: always
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     environment:
       NACOS_ADDR: nacos:8848
       SENTINEL_DASHBOARD: sentinel:8858
@@ -138,8 +148,9 @@ services:
       context: .
       dockerfile: Dockerfile.auth
     container_name: maket-auth
+    restart: always
     ports:
-      - "8081:8081"
+      - "127.0.0.1:8081:8081"
     environment:
       NACOS_ADDR: nacos:8848
       MYSQL_HOST: mysql
@@ -161,8 +172,9 @@ services:
       context: .
       dockerfile: Dockerfile.user
     container_name: maket-user
+    restart: always
     ports:
-      - "8082:8082"
+      - "127.0.0.1:8082:8082"
     environment:
       NACOS_ADDR: nacos:8848
       MYSQL_HOST: mysql
@@ -180,12 +192,14 @@ services:
       context: .
       dockerfile: Dockerfile.product
     container_name: maket-product
+    restart: always
     ports:
-      - "8083:8083"
+      - "127.0.0.1:8083:8083"
     environment:
       NACOS_ADDR: nacos:8848
       MYSQL_HOST: mysql
       REDIS_HOST: redis
+      MINIO_ENDPOINT: http://minio:9000
     depends_on:
       - mysql
       - redis
@@ -199,8 +213,9 @@ services:
       context: .
       dockerfile: Dockerfile.search
     container_name: maket-search
+    restart: always
     ports:
-      - "8084:8084"
+      - "127.0.0.1:8084:8084"
     environment:
       NACOS_ADDR: nacos:8848
       ES_HOST: elasticsearch
@@ -218,8 +233,9 @@ services:
       context: .
       dockerfile: Dockerfile.cart
     container_name: maket-cart
+    restart: always
     ports:
-      - "8085:8085"
+      - "127.0.0.1:8085:8085"
     environment:
       NACOS_ADDR: nacos:8848
       REDIS_HOST: redis
@@ -235,8 +251,9 @@ services:
       context: .
       dockerfile: Dockerfile.order
     container_name: maket-order
+    restart: always
     ports:
-      - "8086:8086"
+      - "127.0.0.1:8086:8086"
     environment:
       NACOS_ADDR: nacos:8848
       MYSQL_HOST: mysql
@@ -256,8 +273,9 @@ services:
       context: .
       dockerfile: Dockerfile.pay
     container_name: maket-pay
+    restart: always
     ports:
-      - "8087:8087"
+      - "127.0.0.1:8087:8087"
     environment:
       NACOS_ADDR: nacos:8848
       MYSQL_HOST: mysql
@@ -277,8 +295,9 @@ services:
       context: .
       dockerfile: Dockerfile.marketing
     container_name: maket-marketing
+    restart: always
     ports:
-      - "8088:8092"
+      - "127.0.0.1:8088:8092"
     environment:
       NACOS_ADDR: nacos:8848
       MYSQL_HOST: mysql
@@ -298,8 +317,9 @@ services:
       context: .
       dockerfile: Dockerfile.store
     container_name: maket-store
+    restart: always
     ports:
-      - "8089:8089"
+      - "127.0.0.1:8089:8089"
     environment:
       NACOS_ADDR: nacos:8848
       MYSQL_HOST: mysql
@@ -317,12 +337,14 @@ services:
       context: .
       dockerfile: Dockerfile.admin
     container_name: maket-admin
+    restart: always
     ports:
-      - "8090:8090"
+      - "127.0.0.1:8090:8090"
     environment:
       NACOS_ADDR: nacos:8848
       MYSQL_HOST: mysql
       REDIS_HOST: redis
+      MINIO_ENDPOINT: http://minio:9000
     depends_on:
       - mysql
       - redis
@@ -336,8 +358,9 @@ services:
       context: .
       dockerfile: Dockerfile.message
     container_name: maket-message
+    restart: always
     ports:
-      - "8091:8091"
+      - "127.0.0.1:8091:8091"
     environment:
       NACOS_ADDR: nacos:8848
       MYSQL_HOST: mysql
@@ -355,6 +378,7 @@ volumes:
   mysql-data:
   redis-data:
   es-data:
+  minio-data:
 
 networks:
   maket-network:

@@ -151,7 +151,8 @@ const handleLogoUpload = async (e: Event) => {
   logoUploading.value = true
   try {
     const res = await uploadImage(file)
-    const url = res.data?.url || res.data
+    const raw = res.data
+    const url = typeof raw === 'string' ? raw : raw?.url
     if (url) {
       form.logo = url
       ElMessage.success('Logo上传成功')

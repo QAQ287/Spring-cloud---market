@@ -1,7 +1,53 @@
 <template>
   <div class="login-container">
-    <el-card class="login-card">
-      <h2 class="title">{{ isLogin ? '用户登录' : '用户注册' }}</h2>
+    <!-- 左侧品牌区（小屏隐藏） -->
+    <div class="brand-panel">
+      <div class="brand-decoration brand-circle-1"></div>
+      <div class="brand-decoration brand-circle-2"></div>
+      <div class="brand-inner">
+        <h1 class="brand-logo">Maket 电商</h1>
+        <p class="brand-slogan">好物，触手可及</p>
+        <ul class="brand-trust">
+          <li>
+            <el-icon><CircleCheck /></el-icon>
+            <span>正品保障 · 品牌直供</span>
+          </li>
+          <li>
+            <el-icon><CircleCheck /></el-icon>
+            <span>极速物流 · 次日送达</span>
+          </li>
+          <li>
+            <el-icon><CircleCheck /></el-icon>
+            <span>7天无理由 · 安心退换</span>
+          </li>
+        </ul>
+        <!-- 玻璃拟态数据卡：视觉锚点 -->
+        <div class="brand-stat">
+          <div class="stat-item">
+            <span class="stat-num">100万+</span>
+            <span class="stat-label">用户的信赖之选</span>
+          </div>
+          <div class="stat-divider"></div>
+          <div class="stat-item">
+            <span class="stat-num">20000+</span>
+            <span class="stat-label">正品好物任你挑</span>
+          </div>
+        </div>
+        <p class="brand-copyright">© 2026 Maket · 让每一次购物都值得期待</p>
+      </div>
+    </div>
+
+    <!-- 右侧表单区 -->
+    <div class="form-panel">
+      <!-- 右侧呼应装饰：与左侧同一视觉语言 -->
+      <div class="form-echo echo-1"></div>
+      <div class="form-echo echo-2"></div>
+      <div class="form-echo echo-3"></div>
+      <div class="form-wrapper">
+        <div class="form-header">
+          <h2 class="title">{{ isLogin ? '欢迎回来' : '创建账号' }}</h2>
+          <p class="subtitle">{{ isLogin ? '登录后继续购物' : '注册后开启购物之旅' }}</p>
+        </div>
 
       <!-- 登录表单 -->
       <el-form v-if="isLogin" :model="loginForm" :rules="loginRules" ref="loginFormRef">
@@ -21,6 +67,9 @@
             show-password
           />
         </el-form-item>
+        <div class="form-extra">
+          <el-checkbox v-model="rememberName">记住用户名</el-checkbox>
+        </div>
         <el-button type="primary" class="submit-btn" @click="handleLogin" :loading="loading">登录</el-button>
 
         <div class="login-footer">
@@ -74,6 +123,14 @@
             <div v-else class="captcha-placeholder" @click="refreshRegisterCaptcha">点击获取</div>
           </div>
         </el-form-item>
+        <div class="form-extra">
+          <el-checkbox v-model="agreeTerms">
+            我已阅读并同意
+            <span class="agreement-link">《Maket 服务协议》</span>
+            与
+            <span class="agreement-link">《隐私政策》</span>
+          </el-checkbox>
+        </div>
         <el-button type="primary" class="submit-btn" @click="handleRegister" :loading="loading">注册</el-button>
       </el-form>
 
@@ -82,7 +139,8 @@
           {{ isLogin ? '还没有账号？去注册' : '已有账号？去登录' }}
         </span>
       </div>
-    </el-card>
+      </div>
+    </div>
 
     <!-- 忘记密码对话框 -->
     <el-dialog v-model="showForgotDialog" title="重置密码" width="400px">
@@ -144,6 +202,7 @@
 import { ref, reactive } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { CircleCheck } from '@element-plus/icons-vue'
 import { login, register, getCaptcha, resetPassword } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 
@@ -154,9 +213,20 @@ const userStore = useUserStore()
 const isLogin = ref(true)
 const loading = ref(false)
 
+// 记住用户名 / 服务协议勾选
+const rememberName = ref(false)
+const agreeTerms = ref(false)
+
 // 登录表单
 const loginFormRef = ref()
 const loginForm = reactive({ username: '', password: '' })
+
+// 回填记住的用户名
+const savedUsername = localStorage.getItem('rememberUsername')
+if (savedUsername) {
+  loginForm.username = savedUsername
+  rememberName.value = true
+}
 const loginRules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
@@ -295,6 +365,12 @@ const handleLogin = async () => {
     userStore.setToken(res.data.token)
     // LoginVO 本身就是 userInfo，直接传入
     userStore.setUserInfo(res.data)
+    // 记住/清除用户名
+    if (rememberName.value) {
+      localStorage.setItem('rememberUsername', loginForm.username)
+    } else {
+      localStorage.removeItem('rememberUsername')
+    }
     ElMessage.success('登录成功')
     // 根据角色跳转：商家→商家后台，管理员→运营后台，普通用户→首页
     const redirect = route.query.redirect as string
@@ -317,6 +393,10 @@ const handleLogin = async () => {
 
 // 注册
 const handleRegister = async () => {
+  if (!agreeTerms.value) {
+    ElMessage.warning('请先阅读并同意服务协议与隐私政策')
+    return
+  }
   try {
     await registerFormRef.value?.validate()
   } catch {
@@ -386,50 +466,274 @@ const openForgotDialog = () => {
 
 <style scoped>
 .login-container {
+  position: relative;
   display: flex;
-  justify-content: center;
-  align-items: center;
   min-height: 100vh;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  /* 整页一张蓝色渐变画布，左右两半天然一体 */
+  background: linear-gradient(160deg, var(--mk-primary) 0%, var(--mk-primary-deep) 100%);
+  overflow: hidden;
 }
 
-.login-card {
-  width: 400px;
-  padding: 20px;
+/* ===== 左侧品牌区 ===== */
+.brand-panel {
+  flex: 0 0 42%;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 背景透明，直接透出整页蓝色渐变，视觉与右半区无缝 */
+  background: transparent;
+  overflow: hidden;
+}
+
+.brand-decoration {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.brand-circle-1 {
+  width: 420px;
+  height: 420px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  top: -120px;
+  right: -100px;
+}
+
+.brand-circle-2 {
+  width: 300px;
+  height: 300px;
+  background: rgba(255, 255, 255, 0.06);
+  bottom: -80px;
+  left: -60px;
+}
+
+.brand-inner {
+  position: relative;
+  z-index: 1;
+  padding: 40px;
+  color: #fff;
+  max-width: 420px;
+}
+
+.brand-logo {
+  font-size: 36px;
+  font-weight: 700;
+  margin: 0 0 12px;
+  letter-spacing: 1px;
+}
+
+.brand-slogan {
+  font-size: 17px;
+  opacity: 0.85;
+  margin: 0 0 48px;
+}
+
+.brand-trust {
+  list-style: none;
+  margin: 0 0 36px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.brand-trust li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  opacity: 0.92;
+}
+
+.brand-trust .el-icon {
+  font-size: 18px;
+  color: #bfdbfe;
+  flex-shrink: 0;
+}
+
+/* 玻璃拟态数据卡：视觉锚点 */
+.brand-stat {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 20px 28px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  width: fit-content;
+}
+
+.stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.stat-num {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.stat-label {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.stat-divider {
+  width: 1px;
+  height: 36px;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* 版权：文档流内自然排布，绝不遮挡 */
+.brand-copyright {
+  margin: 56px 0 0;
+  font-size: 12px;
+  opacity: 0.55;
+}
+
+/* ===== 右侧表单区：同一张蓝色画布的延续，白卡浮起 ===== */
+.form-panel {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  background: transparent;
+}
+
+/* 右侧装饰：与左侧圆环同一视觉语言（半透明白），整页一体 */
+.form-echo {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* 右上描边大圆环，对应左侧右上圆环 */
+.echo-1 {
+  width: 500px;
+  height: 500px;
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  top: -180px;
+  right: -130px;
+}
+
+/* 右下实心光斑，对应左侧左下圆斑 */
+.echo-2 {
+  width: 340px;
+  height: 340px;
+  background: rgba(255, 255, 255, 0.06);
+  bottom: -130px;
+  right: 10%;
+}
+
+/* 中部小圆点缀 */
+.echo-3 {
+  width: 150px;
+  height: 150px;
+  background: rgba(255, 255, 255, 0.07);
+  top: 16%;
+  left: 5%;
+}
+
+.form-wrapper {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 420px;
+  background: var(--mk-surface);
+  border-radius: 16px;
+  padding: 40px 36px;
+  box-shadow: 0 20px 50px rgba(30, 58, 138, 0.30);
+}
+
+.form-header {
+  margin-bottom: 32px;
 }
 
 .title {
-  text-align: center;
-  margin-bottom: 30px;
-  color: #333;
+  margin: 0 0 8px;
+  color: var(--mk-text);
+  font-size: 26px;
+  font-weight: 700;
+}
+
+.subtitle {
+  margin: 0;
+  color: var(--mk-text-secondary);
+  font-size: 14px;
+}
+
+.form-wrapper :deep(.el-input__wrapper) {
+  padding: 4px 14px;
+  border-radius: var(--mk-radius-sm);
+}
+
+.form-wrapper :deep(.el-input__inner) {
+  height: 38px;
 }
 
 .submit-btn {
   width: 100%;
-  margin-top: 10px;
+  margin-top: 12px;
+  height: 46px;
+  font-size: 16px;
+  border-radius: var(--mk-radius-sm);
 }
 
 .switch-mode {
   text-align: center;
-  margin-top: 20px;
+  margin-top: 24px;
   cursor: pointer;
-  color: #409eff;
+  color: var(--mk-primary);
+  font-size: 14px;
+  transition: color 0.2s;
+}
+
+.switch-mode:hover {
+  color: var(--mk-primary-dark);
+}
+
+/* 勾选行：记住用户名 / 服务协议 */
+.form-extra {
+  display: flex;
+  align-items: center;
+  margin: 4px 0 4px;
+}
+
+.form-extra :deep(.el-checkbox__label) {
+  font-size: 13px;
+  color: var(--mk-text-secondary);
+}
+
+.agreement-link {
+  color: var(--mk-primary);
+  cursor: pointer;
+}
+
+.agreement-link:hover {
+  text-decoration: underline;
 }
 
 .login-footer {
   display: flex;
   justify-content: flex-end;
-  margin-top: 10px;
+  margin-top: 4px;
 }
 
 .forgot-link {
-  color: #409eff;
+  color: var(--mk-text-secondary);
   cursor: pointer;
   font-size: 14px;
+  transition: color 0.2s;
 }
 
 .forgot-link:hover {
-  text-decoration: underline;
+  color: var(--mk-primary);
 }
 
 .code-input-wrapper {
@@ -442,34 +746,41 @@ const openForgotDialog = () => {
   flex: 1;
 }
 
-.code-btn {
-  white-space: nowrap;
-}
-
 .captcha-img {
-  height: 40px;
+  height: 46px;
   width: 120px;
   cursor: pointer;
-  border-radius: 4px;
-  border: 1px solid #dcdfe6;
+  border-radius: var(--mk-radius-sm);
+  border: 1px solid var(--mk-border);
 }
 
 .captcha-placeholder {
-  height: 40px;
+  height: 46px;
   width: 120px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #f5f7fa;
-  border: 1px dashed #dcdfe6;
-  border-radius: 4px;
-  color: #909399;
+  background: var(--mk-primary-light);
+  border: 1px dashed var(--mk-primary-lighter);
+  border-radius: var(--mk-radius-sm);
+  color: var(--mk-text-muted);
   font-size: 12px;
   cursor: pointer;
 }
 
 .captcha-placeholder:hover {
-  color: #409eff;
-  border-color: #409eff;
+  color: var(--mk-primary);
+  border-color: var(--mk-primary);
+}
+
+/* ===== 响应式：小屏隐藏品牌区 ===== */
+@media (max-width: 768px) {
+  .brand-panel {
+    display: none;
+  }
+
+  .form-panel {
+    padding: 24px 20px;
+  }
 }
 </style>

@@ -64,12 +64,20 @@
 
           <!-- Banner轮播图 -->
           <el-carousel height="340px" class="banner-carousel" v-if="banners.length > 0" :interval="4000">
-            <el-carousel-item v-for="banner in banners" :key="banner.id">
+            <el-carousel-item v-for="(banner, index) in banners" :key="banner.id">
+              <!-- 有图才渲染 img，空 URL 走品牌渐变占位（防破图） -->
               <img
+                v-if="banner.imageUrl"
                 :src="banner.imageUrl"
                 class="banner-image"
                 @click="banner.linkUrl && $router.push(banner.linkUrl)"
               />
+              <div v-else class="banner-item" :class="`banner-item-${(index % 3) + 1}`">
+                <div class="banner-text">
+                  <h2>{{ banner.title || '精选好物' }}</h2>
+                  <p>品质甄选 · 天天低价</p>
+                </div>
+              </div>
             </el-carousel-item>
           </el-carousel>
           <!-- 占位Banner -->
@@ -86,12 +94,48 @@
         </div>
       </div>
 
+      <!-- 服务保障横条 -->
+      <div class="service-strip">
+        <div class="service-item">
+          <el-icon class="service-icon"><Medal /></el-icon>
+          <div class="service-text">
+            <b>正品保障</b>
+            <span>品牌直供 · 假一赔十</span>
+          </div>
+        </div>
+        <div class="service-item">
+          <el-icon class="service-icon"><Van /></el-icon>
+          <div class="service-text">
+            <b>极速物流</b>
+            <span>多仓直发 · 次日送达</span>
+          </div>
+        </div>
+        <div class="service-item">
+          <el-icon class="service-icon"><RefreshLeft /></el-icon>
+          <div class="service-text">
+            <b>7天无理由</b>
+            <span>在线退换 · 极速到账</span>
+          </div>
+        </div>
+        <div class="service-item">
+          <el-icon class="service-icon"><Service /></el-icon>
+          <div class="service-text">
+            <b>品质售后</b>
+            <span>专属客服 · 全程跟进</span>
+          </div>
+        </div>
+      </div>
+
       <!-- 推荐商品 -->
       <div class="recommend-section">
         <div class="section-header">
           <div class="title-bar"></div>
           <h2 class="section-title">热门推荐</h2>
           <span class="section-subtitle">为你精选</span>
+          <span class="section-more" @click="viewMore">
+            查看更多
+            <el-icon><ArrowRight /></el-icon>
+          </span>
         </div>
 
         <el-row :gutter="16" v-loading="productLoading">
@@ -130,7 +174,11 @@
             </div>
           </el-col>
         </el-row>
-        <el-empty v-if="!productLoading && products.length === 0" description="暂无商品" />
+        <!-- 紧凑空状态：有出路 -->
+        <div class="empty-compact" v-if="!productLoading && products.length === 0">
+          <el-empty description="暂无商品" :image-size="110" />
+          <el-button type="primary" round @click="viewMore">去逛逛</el-button>
+        </div>
       </div>
     </el-main>
   </div>
@@ -140,7 +188,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Menu, ArrowRight, Search, ShoppingCart, Star, StarFilled } from '@element-plus/icons-vue'
+import { Menu, ArrowRight, Search, ShoppingCart, Star, StarFilled, Medal, Van, RefreshLeft, Service } from '@element-plus/icons-vue'
 import AppHeader from '@/components/AppHeader.vue'
 import { useUserStore } from '@/stores/user'
 import { getRecommendProducts, getCategoryTree, getHotKeywords, getSkuList } from '@/api/product'
@@ -235,6 +283,11 @@ const handleCategoryClick = (data: any) => {
   router.push({ path: '/products', query: { categoryId: data.id } })
 }
 
+// 查看更多 / 去逛逛
+const viewMore = () => {
+  router.push('/products')
+}
+
 const viewProduct = (id: number) => {
   router.push(`/product/${id}`)
 }
@@ -289,11 +342,11 @@ const toggleFavorite = async (product: any) => {
 <style scoped>
 .home-container {
   min-height: 100vh;
-  background: #f5f5f5;
+  background: var(--mk-bg);
 }
 
 .main-content {
-  max-width: 1280px;
+  max-width: 1360px;
   margin: 0 auto;
   padding: 16px 20px 40px;
 }
@@ -302,7 +355,7 @@ const toggleFavorite = async (product: any) => {
 .hero-section {
   display: flex;
   gap: 16px;
-  margin-bottom: 32px;
+  margin-bottom: 24px;
 }
 
 /* 左侧分类侧边栏 */
@@ -320,7 +373,7 @@ const toggleFavorite = async (product: any) => {
   align-items: center;
   gap: 8px;
   padding: 12px 16px;
-  background: linear-gradient(135deg, #e1251b 0%, #ff4d4f 100%);
+  background: linear-gradient(135deg, #1f2937 0%, #111827 100%);
   color: #fff;
   font-size: 15px;
   font-weight: 600;
@@ -352,8 +405,8 @@ const toggleFavorite = async (product: any) => {
 }
 
 .category-item:hover {
-  background: #fef0f0;
-  border-left-color: #e1251b;
+  background: var(--mk-primary-light);
+  border-left-color: var(--mk-primary);
   padding-left: 19px;
 }
 
@@ -398,7 +451,7 @@ const toggleFavorite = async (product: any) => {
   display: flex;
   align-items: center;
   gap: 4px;
-  color: #e1251b;
+  color: var(--mk-accent);
   font-size: 13px;
   font-weight: 600;
   flex-shrink: 0;
@@ -423,12 +476,12 @@ const toggleFavorite = async (product: any) => {
 }
 
 .hot-keyword:hover {
-  color: #e1251b;
-  background: #fef0f0;
+  color: var(--mk-primary);
+  background: var(--mk-primary-light);
 }
 
 .hot-keyword.hot-top {
-  color: #e1251b;
+  color: var(--mk-accent-dark);
   font-weight: 600;
 }
 
@@ -438,7 +491,7 @@ const toggleFavorite = async (product: any) => {
   justify-content: center;
   width: 16px;
   height: 16px;
-  background: #e1251b;
+  background: var(--mk-accent);
   color: #fff;
   border-radius: 50%;
   font-size: 11px;
@@ -480,7 +533,7 @@ const toggleFavorite = async (product: any) => {
 }
 
 .scroll-item:hover {
-  background: #e1251b;
+  background: var(--mk-primary);
   color: #fff;
 }
 
@@ -507,15 +560,15 @@ const toggleFavorite = async (product: any) => {
 }
 
 .banner-item-1 {
-  background: linear-gradient(135deg, #e1251b 0%, #ff6b6b 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #60a5fa 100%);
 }
 
 .banner-item-2 {
-  background: linear-gradient(135deg, #2c3e50 0%, #4ca1af 100%);
+  background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
 }
 
 .banner-item-3 {
-  background: linear-gradient(135deg, #8e44ad 0%, #c39bd3 100%);
+  background: linear-gradient(135deg, #f97316 0%, #fdba74 100%);
 }
 
 .banner-text {
@@ -534,12 +587,55 @@ const toggleFavorite = async (product: any) => {
   margin: 0;
 }
 
+/* ===== 服务保障横条 ===== */
+.service-strip {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  background: var(--mk-surface);
+  border-radius: var(--mk-radius-lg);
+  padding: 20px 40px;
+  margin-bottom: 24px;
+  box-shadow: var(--mk-shadow-card);
+}
+
+.service-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.service-icon {
+  font-size: 30px;
+  color: var(--mk-primary);
+  flex-shrink: 0;
+}
+
+.service-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  white-space: nowrap;
+}
+
+.service-text b {
+  font-size: 15px;
+  color: var(--mk-text);
+  font-weight: 600;
+}
+
+.service-text span {
+  font-size: 12px;
+  color: var(--mk-text-muted);
+}
+
 /* ===== 推荐商品区域 ===== */
 .recommend-section {
-  background: #fff;
-  border-radius: 8px;
+  background: var(--mk-surface);
+  border-radius: var(--mk-radius-lg);
   padding: 24px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--mk-shadow-card);
 }
 
 .section-header {
@@ -552,7 +648,7 @@ const toggleFavorite = async (product: any) => {
 .title-bar {
   width: 4px;
   height: 22px;
-  background: #e1251b;
+  background: var(--mk-primary);
   border-radius: 2px;
 }
 
@@ -568,6 +664,31 @@ const toggleFavorite = async (product: any) => {
   font-size: 13px;
 }
 
+/* 查看更多：推到最右侧 */
+.section-more {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--mk-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.section-more:hover {
+  color: var(--mk-primary);
+}
+
+/* 紧凑空状态 */
+.empty-compact {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+}
+
 /* 商品卡片 */
 .product-card {
   background: #fff;
@@ -581,8 +702,8 @@ const toggleFavorite = async (product: any) => {
 
 .product-card:hover {
   transform: translateY(-4px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
-  border-color: #e1251b;
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.14);
+  border-color: var(--mk-primary-lighter);
 }
 
 .product-image-wrap {
@@ -639,12 +760,12 @@ const toggleFavorite = async (product: any) => {
 }
 
 .cart-btn {
-  background: #e1251b;
+  background: var(--mk-primary);
   color: #fff;
 }
 
 .cart-btn:hover:not(:disabled) {
-  background: #c8161d;
+  background: var(--mk-primary-dark);
 }
 
 .cart-btn:disabled {
@@ -660,11 +781,11 @@ const toggleFavorite = async (product: any) => {
 
 .fav-btn:hover {
   background: #fff;
-  color: #e1251b;
+  color: var(--mk-accent);
 }
 
 .fav-btn.active {
-  color: #e1251b;
+  color: var(--mk-accent);
 }
 
 .product-info {
@@ -692,7 +813,7 @@ const toggleFavorite = async (product: any) => {
 }
 
 .product-price {
-  color: #e1251b;
+  color: var(--mk-danger);
   font-size: 18px;
   font-weight: 700;
   line-height: 1;
@@ -742,7 +863,23 @@ const toggleFavorite = async (product: any) => {
 
   .hero-section {
     gap: 10px;
-    margin-bottom: 20px;
+    margin-bottom: 12px;
+  }
+
+  /* 服务横条小屏：2x2 网格 */
+  .service-strip {
+    flex-wrap: wrap;
+    padding: 16px 20px;
+    gap: 14px;
+    margin-bottom: 12px;
+  }
+
+  .service-item {
+    flex: 0 0 46%;
+  }
+
+  .service-icon {
+    font-size: 24px;
   }
 
   .banner-carousel {

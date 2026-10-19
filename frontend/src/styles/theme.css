@@ -1,0 +1,59 @@
+/**
+ * Maket 全局设计主题 —— 「晴空蓝 · 暖橙点缀」
+ * 全站唯一色源：业务样式一律引用这里的 CSS 变量，禁止散落硬编码色值
+ */
+:root {
+  /* ===== 品牌色 ===== */
+  --mk-primary: #2563eb;        /* 主按钮 / 链接 / 选中态 */
+  --mk-primary-dark: #1d4ed8;   /* hover 加深 */
+  --mk-primary-deep: #1e3a8a;   /* 品牌区渐变深端 */
+  --mk-primary-light: #eff6ff;  /* 选中背景 / 浅色标签 */
+  --mk-primary-lighter: #dbeafe;
+
+  /* ===== 点缀色（促单/热度，克制使用） ===== */
+  --mk-accent: #f97316;         /* 注册按钮 / 热搜角标 / 收藏 */
+  --mk-accent-dark: #ea580c;
+
+  /* ===== 功能色 ===== */
+  --mk-success: #16a34a;
+  --mk-danger: #dc2626;         /* 只留给错误提示和促销价格 */
+
+  /* ===== 中性色 ===== */
+  --mk-bg: #f7f8fa;             /* 页面底色 */
+  --mk-surface: #ffffff;        /* 卡片面 */
+  --mk-text: #1f2937;           /* 正文 */
+  --mk-text-secondary: #6b7280;
+  --mk-text-muted: #9ca3af;
+  --mk-border: #e5e7eb;
+
+  /* ===== 形状与阴影 ===== */
+  --mk-radius-sm: 8px;
+  --mk-radius-lg: 12px;
+  --mk-shadow-card: 0 1px 3px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.04);
+  --mk-shadow-card-hover: 0 8px 24px rgba(37, 99, 235, 0.12);
+}
+
+/* ===== Element Plus 主题变量覆盖（与 tokens 保持同源） ===== */
+:root {
+  --el-color-primary: var(--mk-primary);
+  --el-color-primary-dark-2: var(--mk-primary-dark);
+  --el-color-primary-light-3: #6b93f1;
+  --el-color-primary-light-5: #a4bcf6;
+  --el-color-primary-light-7: #ccdcf9;
+  --el-color-primary-light-8: var(--mk-primary-lighter);
+  --el-color-primary-light-9: var(--mk-primary-light);
+  --el-color-danger: var(--mk-danger);
+  --el-color-success: var(--mk-success);
+  --el-border-radius-base: 6px;
+  --el-text-color-primary: var(--mk-text);
+  --el-text-color-regular: var(--mk-text-secondary);
+}
+
+/* 全局交互细节：可点元素统一手型 + 平滑过渡 */
+button,
+.el-button,
+.el-tag,
+[role='button'],
+.clickable {
+  cursor: pointer;
+}

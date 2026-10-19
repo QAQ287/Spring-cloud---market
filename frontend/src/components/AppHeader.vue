@@ -45,7 +45,7 @@
         <!-- 未登录 -->
         <template v-if="!userStore.token">
           <el-button @click="$router.push('/login')">登录</el-button>
-          <el-button type="primary" @click="$router.push('/login')">注册</el-button>
+          <el-button class="register-btn" @click="$router.push('/login')">注册</el-button>
         </template>
 
         <!-- 已登录 -->
@@ -223,11 +223,25 @@ defineExpose({
 }
 
 .logo {
-  color: #409eff;
+  color: var(--mk-primary);
   font-size: 24px;
+  font-weight: 700;
   cursor: pointer;
   margin: 0;
   white-space: nowrap;
+}
+
+/* 注册按钮：暖橙点缀色（转化点） */
+.register-btn {
+  background: var(--mk-accent) !important;
+  border-color: var(--mk-accent) !important;
+  color: #fff !important;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.register-btn:hover {
+  background: var(--mk-accent-dark) !important;
+  border-color: var(--mk-accent-dark) !important;
 }
 
 .search-input {
@@ -242,7 +256,7 @@ defineExpose({
 }
 
 .search-btn:hover {
-  color: #409eff;
+  color: var(--mk-primary);
 }
 
 .search-history {
@@ -278,8 +292,8 @@ defineExpose({
 }
 
 .history-tag:hover {
-  color: #409eff;
-  border-color: #409eff;
+  color: var(--mk-primary);
+  border-color: var(--mk-primary);
 }
 
 .user-actions {

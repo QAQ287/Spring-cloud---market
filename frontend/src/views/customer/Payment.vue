@@ -35,7 +35,7 @@
           <el-radio :value="2">
             <div class="channel-item">
               <el-icon><Coin /></el-icon>
-              <span>余额支付</span>
+              <span>余额支付{{ balanceText }}</span>
             </div>
           </el-radio>
         </el-radio-group>
@@ -68,11 +68,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Wallet, Money, Coin } from '@element-plus/icons-vue'
 import { createPayOrder, mockPayNotify, getPayStatus } from '@/api/payment'
+import { getBalance } from '@/api/user'
 
 const route = useRoute()
 const router = useRouter()
@@ -83,11 +84,19 @@ const payChannel = ref(0)
 const loading = ref(false)
 const paying = ref(false)
 const payResult = ref<{ success: boolean; message: string } | null>(null)
+const balance = ref<number | null>(null)
+const balanceText = computed(() => (balance.value == null ? '' : `（¥${balance.value.toFixed(2)}）`))
 
-onMounted(() => {
+onMounted(async () => {
   orderSn.value = (route.query.orderSn as string) || ''
   amount.value = Number(route.query.amount) || 0
   payChannel.value = Number(route.query.payType) || 0
+  try {
+    const res = await getBalance()
+    balance.value = Number(res.data) || 0
+  } catch (error) {
+    balance.value = null
+  }
 })
 
 const handlePay = async () => {
@@ -99,8 +108,9 @@ const handlePay = async () => {
   try {
     const res = await createPayOrder(orderSn.value, amount.value, payChannel.value)
     const payData = res.data || {}
-
-    // 余额支付直接成功，其他渠道模拟回调
+    if (payData.amount != null) {
+      amount.value = Number(payData.amount)
+    }
     if (payChannel.value === 2) {
       payResult.value = { success: true, message: '余额支付成功' }
     } else {

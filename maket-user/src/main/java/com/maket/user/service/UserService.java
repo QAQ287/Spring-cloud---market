@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import cn.hutool.core.util.StrUtil;
 import com.maket.common.exception.BizException;
+import com.maket.common.exception.ErrorCode;
 import com.maket.common.result.PageResult;
 import com.maket.common.result.R;
 import com.maket.common.utils.UserContext;
@@ -16,10 +17,15 @@ import com.maket.user.feign.ProductFeign;
 import com.maket.user.mapper.UserAddressMapper;
 import com.maket.user.mapper.UserFavoriteMapper;
 import com.maket.user.mapper.UserMapper;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -38,6 +44,9 @@ public class UserService {
     private final UserAddressMapper addressMapper;
     private final UserFavoriteMapper favoriteMapper;
     private final ProductFeign productFeign;
+
+    @Value("${maket.internal-token:maket-internal}")
+    private String internalToken;
 
     /**
      * 根据ID获取用户
@@ -422,5 +431,55 @@ public class UserService {
         userMapper.updateById(user);
         log.info("执行用户处罚: userId={}, commentBanned={}, orderBanned={}, purchaseLimit={}",
                 id, commentBanned, orderBanned, purchaseLimit);
+    }
+
+    public BigDecimal getMyBalance() {
+        Long userId = UserContext.requireUserId();
+        BigDecimal balance = userMapper.selectBalance(userId);
+        return balance == null ? BigDecimal.ZERO : balance;
+    }
+
+    /**
+     * 余额变更。入账和扣款都要求服务间令牌，同一 bizNo 只生效一次。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void changeBalance(Long userId, BigDecimal amount, int direction, String bizNo, String remark) {
+        assertInternal();
+        if (userId == null || amount == null || amount.signum() <= 0) {
+            throw new BizException("余额变更参数不正确");
+        }
+        if (bizNo == null || bizNo.isBlank() || (direction != 1 && direction != 2)) {
+            throw new BizException("余额变更参数不正确");
+        }
+        try {
+            userMapper.insertBalanceLog(userId, amount, direction, bizNo, remark);
+        } catch (DuplicateKeyException e) {
+            log.info("余额流水已存在, bizNo={}", bizNo);
+            return;
+        }
+        int rows = direction == 2
+                ? userMapper.deductBalance(userId, amount)
+                : userMapper.creditBalance(userId, amount);
+        if (rows <= 0) {
+            throw new BizException(direction == 2 ? "余额不足" : "余额入账失败");
+        }
+    }
+
+    public void disableAccount(Long userId) {
+        assertInternal();
+        Long caller = UserContext.getUserId();
+        if (caller != null && !caller.equals(userId)) {
+            throw new BizException(ErrorCode.FORBIDDEN);
+        }
+        updateUserStatus(userId, 0);
+    }
+
+    private void assertInternal() {
+        ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+        HttpServletRequest request = attributes == null ? null : attributes.getRequest();
+        String token = request == null ? null : request.getHeader("X-Internal-Token");
+        if (token == null || !token.equals(internalToken)) {
+            throw new BizException(ErrorCode.FORBIDDEN);
+        }
     }
 }

@@ -12,13 +12,16 @@ import com.maket.common.annotation.ReadDataSource;
 import com.maket.common.exception.BizException;
 import com.maket.common.exception.ErrorCode;
 import com.maket.common.result.PageResult;
+import com.maket.common.result.R;
 import com.maket.common.utils.RedisUtil;
 import com.maket.common.utils.UserContext;
 import com.maket.order.dto.CreateOrderDTO;
 import com.maket.order.entity.Order;
 import com.maket.order.entity.OrderAfterSale;
 import com.maket.order.entity.OrderItem;
+import com.maket.order.feign.CartFeign;
 import com.maket.order.feign.MarketingFeign;
+import com.maket.order.feign.PayFeign;
 import com.maket.order.feign.PointsFeign;
 import com.maket.order.feign.ProductFeign;
 import com.maket.order.mapper.OrderAfterSaleMapper;
@@ -28,12 +31,16 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.redisson.api.RLock;
+import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -56,6 +63,10 @@ public class OrderService {
     private final ProductFeign productFeign;
     private final MarketingFeign marketingFeign;
     private final PointsFeign pointsFeign;
+    private final CartFeign cartFeign;
+    private final PayFeign payFeign;
+
+    private static final String CANCEL_PENDING = "order:cancel-pending:";
 
     private static final Snowflake SNOWFLAKE = IdUtil.getSnowflake(1, 1);
     private static final AtomicInteger SEQUENCE = new AtomicInteger(0);
@@ -66,27 +77,51 @@ public class OrderService {
      */
     public Order createOrder(CreateOrderDTO dto) {
         Long userId = UserContext.requireUserId();
-
-        // 1. 生成订单号（雪花算法+时间戳+序列号，保证唯一且有序）
         String orderSn = generateOrderSn();
-
-        // 2. 防重复提交（Redisson 幂等锁，固定租约 30min，避免重复下单）
         String idempotentKey = "order:idempotent:" + userId + ":" + dto.getIdempotentToken();
         RLock idempotentLock = redisUtil.tryGetLock(idempotentKey, 0, 30, TimeUnit.MINUTES);
         if (idempotentLock == null) {
             throw new BizException("请勿重复提交订单");
         }
+        boolean persisted = false;
+        try {
+            Order order = buildOrder(dto, userId, orderSn);
+            int inserted = orderMapper.insert(order);
+            if (inserted <= 0) {
+                throw new BizException("创建订单失败");
+            }
+            persisted = true;
+            try {
+                com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
+                Map<String, Object> payload = new HashMap<>();
+                payload.put("orderSn", orderSn);
+                payload.put("orderId", order.getId());
+                payload.put("items", dto.getItems());
+                rocketMQTemplate.convertAndSend(MqConst.TOPIC_ORDER_CREATE, objectMapper.writeValueAsString(payload));
+            } catch (Exception e) {
+                log.error("发送订单创建MQ失败, orderSn={}", orderSn, e);
+                onOrderCreated(orderSn, order.getId(), dto.getItems());
+            }
+            redisUtil.set(RedisKeyConst.ORDER_KEY + orderSn, order.getId().toString(), 2, TimeUnit.HOURS);
+            log.info("创建订单成功, orderSn={}, userId={}, payAmount={}", orderSn, userId, order.getPayAmount());
+            return order;
+        } catch (RuntimeException ex) {
+            Order latest = persisted ? getOrderBySn(orderSn) : null;
+            if (!persisted || (latest != null && latest.getStatus() != null && latest.getStatus() == 4)) {
+                redisUtil.unlock(idempotentLock);
+            }
+            throw ex;
+        }
+    }
 
-        // 3. 构建订单
+    private Order buildOrder(CreateOrderDTO dto, Long userId, String orderSn) {
         Order order = new Order();
         order.setOrderSn(orderSn);
         order.setUserId(userId);
-        order.setStatus(0); // 待付款
+        order.setStatus(0);
         order.setOrderType(dto.getOrderType() != null ? dto.getOrderType() : 0);
         order.setSource(dto.getSource() != null ? dto.getSource() : 0);
         order.setRemark(dto.getRemark());
-
-        // 收货地址
         order.setReceiverName(dto.getReceiverName());
         order.setReceiverPhone(dto.getReceiverPhone());
         order.setReceiverProvince(dto.getReceiverProvince());
@@ -94,97 +129,82 @@ public class OrderService {
         order.setReceiverDistrict(dto.getReceiverDistrict());
         order.setReceiverDetailAddress(dto.getReceiverDetailAddress());
 
-        // 4. 计算金额 + 提取店铺信息（单店铺订单模型：取第一个 item 的 storeId）
         BigDecimal totalAmount = BigDecimal.ZERO;
+        BigDecimal freight = BigDecimal.ZERO;
         Long orderStoreId = null;
         String orderStoreName = null;
         for (CreateOrderDTO.OrderItemDTO itemDTO : dto.getItems()) {
-            totalAmount = totalAmount.add(itemDTO.getPrice().multiply(BigDecimal.valueOf(itemDTO.getQuantity())));
+            if (itemDTO.getSkuId() == null || itemDTO.getQuantity() == null || itemDTO.getQuantity() < 1) {
+                throw new BizException("商品信息不完整");
+            }
+            R<Map<String, Object>> quoteR = productFeign.getSkuQuote(itemDTO.getSkuId());
+            if (quoteR == null || !quoteR.isSuccess() || quoteR.getData() == null) {
+                throw new BizException(quoteR != null && quoteR.getMsg() != null ? quoteR.getMsg() : "商品不存在或已下架");
+            }
+            Map<String, Object> quote = quoteR.getData();
+            BigDecimal price = money(quote.get("price"));
+            itemDTO.setPrice(price);
+            itemDTO.setSpuId(asLong(quote.get("spuId")));
+            if (quote.get("productName") != null) {
+                itemDTO.setProductName(String.valueOf(quote.get("productName")));
+            }
+            if (quote.get("image") != null) {
+                itemDTO.setProductImage(String.valueOf(quote.get("image")));
+            }
+            if (quote.get("specValues") != null) {
+                itemDTO.setSkuSpec(String.valueOf(quote.get("specValues")));
+            }
+            Long storeId = asLong(quote.get("storeId"));
+            if (storeId != null) {
+                itemDTO.setStoreId(storeId);
+            }
+            BigDecimal fee = moneyOrZero(quote.get("freightFee"));
+            if (fee.compareTo(freight) > 0) {
+                freight = fee;
+            }
+            totalAmount = totalAmount.add(price.multiply(BigDecimal.valueOf(itemDTO.getQuantity())));
             if (orderStoreId == null && itemDTO.getStoreId() != null) {
                 orderStoreId = itemDTO.getStoreId();
                 orderStoreName = itemDTO.getStoreName();
             }
         }
-        // 关键修复：设置订单所属店铺，否则商家端按 storeId 查询订单会查不到
         order.setStoreId(orderStoreId);
         order.setStoreName(orderStoreName);
         order.setTotalAmount(totalAmount);
-        order.setFreightAmount(dto.getFreightAmount() != null ? dto.getFreightAmount() : BigDecimal.ZERO);
-        order.setDiscountAmount(dto.getDiscountAmount() != null ? dto.getDiscountAmount() : BigDecimal.ZERO);
-        order.setCouponAmount(dto.getCouponAmount() != null ? dto.getCouponAmount() : BigDecimal.ZERO);
-        order.setCouponId(dto.getCouponId());
-        order.setRedPacketAmount(dto.getRedPacketAmount() != null ? dto.getRedPacketAmount() : BigDecimal.ZERO);
-        order.setRedPacketId(dto.getRedPacketId());
-        order.setFullReductionAmount(dto.getFullReductionAmount() != null ? dto.getFullReductionAmount() : BigDecimal.ZERO);
-        // 实付金额 = 商品总额 + 运费 - 总折扣（优惠券 + 红包 + 满减）
-        BigDecimal totalReduction = order.getCouponAmount()
-                .add(order.getRedPacketAmount())
-                .add(order.getFullReductionAmount());
-        order.setPayAmount(totalAmount
-                .add(order.getFreightAmount())
-                .subtract(totalReduction));
-
-        // 5. 保存订单主表（同步插入，保证立即返回订单号可查询）
-        int inserted = orderMapper.insert(order);
-        if (inserted <= 0) {
-            throw new BizException("创建订单失败");
-        }
-
-        // 6. 异步处理订单明细 + 锁库存 + 延迟取消（MQ削峰，避免事务内 Feign 调用）
-        try {
-            // 序列化订单明细 + 订单号，发MQ异步处理
-            com.fasterxml.jackson.databind.ObjectMapper objectMapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            java.util.Map<String, Object> payload = new java.util.HashMap<>();
-            payload.put("orderSn", orderSn);
-            payload.put("orderId", order.getId());
-            payload.put("items", dto.getItems());
-            String msg = objectMapper.writeValueAsString(payload);
-            rocketMQTemplate.convertAndSend(MqConst.TOPIC_ORDER_CREATE, msg);
-        } catch (Exception e) {
-            log.error("发送订单创建MQ失败, orderSn={}", orderSn, e);
-            // MQ失败时降级为同步处理（保证下单成功）
-            fallbackSyncCreateItems(order, dto);
-        }
-
-        // 7. 缓存订单信息
-        redisUtil.set(RedisKeyConst.ORDER_KEY + orderSn, order.getId().toString(), 2, TimeUnit.HOURS);
-
-        log.info("创建订单成功, orderSn={}, userId={}", orderSn, userId);
-        return order;
-    }
-
-    /**
-     * MQ失败时的同步降级处理：插明细 + 锁库存 + 发延迟取消消息
-     */
-    private void fallbackSyncCreateItems(Order order, CreateOrderDTO dto) {
-        for (CreateOrderDTO.OrderItemDTO itemDTO : dto.getItems()) {
-            OrderItem item = new OrderItem();
-            item.setOrderId(order.getId());
-            item.setOrderSn(order.getOrderSn());
-            item.setSpuId(itemDTO.getSpuId());
-            item.setSkuId(itemDTO.getSkuId());
-            item.setProductName(itemDTO.getProductName());
-            item.setProductImage(itemDTO.getProductImage());
-            item.setSkuSpec(itemDTO.getSkuSpec());
-            item.setPrice(itemDTO.getPrice());
-            item.setQuantity(itemDTO.getQuantity());
-            item.setTotalPrice(itemDTO.getPrice().multiply(BigDecimal.valueOf(itemDTO.getQuantity())));
-            item.setStoreId(itemDTO.getStoreId());
-            item.setIsRefund(0);
-            orderItemMapper.insert(item);
-        }
-        for (CreateOrderDTO.OrderItemDTO itemDTO : dto.getItems()) {
-            try {
-                productFeign.lockStock(itemDTO.getSkuId(), itemDTO.getQuantity());
-            } catch (Exception e) {
-                log.warn("降级锁定库存失败, skuId={}, quantity={}", itemDTO.getSkuId(), itemDTO.getQuantity(), e);
+        order.setFreightAmount(freight);
+        BigDecimal couponAmount = BigDecimal.ZERO;
+        if (dto.getCouponId() != null) {
+            R<BigDecimal> couponR = marketingFeign.previewCoupon(dto.getCouponId(), totalAmount, userId);
+            if (couponR == null || !couponR.isSuccess() || couponR.getData() == null) {
+                throw new BizException(couponR != null && couponR.getMsg() != null ? couponR.getMsg() : "优惠券不可用");
             }
+            couponAmount = couponR.getData();
         }
-        try {
-            rocketMQTemplate.convertAndSend(MqConst.TOPIC_ORDER_TIMEOUT + ":delay", order.getOrderSn());
-        } catch (Exception e) {
-            log.warn("降级发送超时消息失败, orderSn={}", order.getOrderSn(), e);
+        BigDecimal redPacketAmount = BigDecimal.ZERO;
+        if (dto.getRedPacketId() != null) {
+            R<BigDecimal> redR = marketingFeign.previewRedPacket(dto.getRedPacketId(), totalAmount, userId);
+            if (redR == null || !redR.isSuccess() || redR.getData() == null) {
+                throw new BizException(redR != null && redR.getMsg() != null ? redR.getMsg() : "红包不可用");
+            }
+            redPacketAmount = redR.getData();
         }
+        BigDecimal fullReduction = BigDecimal.ZERO;
+        R<BigDecimal> fullR = marketingFeign.calculateFullReduction(totalAmount, orderStoreId);
+        if (fullR != null && fullR.isSuccess() && fullR.getData() != null) {
+            fullReduction = fullR.getData();
+        }
+        BigDecimal payAmount = totalAmount.add(freight).subtract(couponAmount).subtract(redPacketAmount).subtract(fullReduction);
+        if (payAmount.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BizException("优惠金额超过商品金额");
+        }
+        order.setCouponId(dto.getCouponId());
+        order.setCouponAmount(couponAmount);
+        order.setRedPacketId(dto.getRedPacketId());
+        order.setRedPacketAmount(redPacketAmount);
+        order.setFullReductionAmount(fullReduction);
+        order.setDiscountAmount(couponAmount.add(redPacketAmount).add(fullReduction));
+        order.setPayAmount(payAmount.setScale(2, RoundingMode.HALF_UP));
+        return order;
     }
 
     /**
@@ -196,59 +216,53 @@ public class OrderService {
         if (order == null) {
             throw new BizException(ErrorCode.ORDER_NOT_FOUND);
         }
-        if (order.getStatus() != 0) {
+        if (order.getStatus() != null && order.getStatus() == 1) {
+            return;
+        }
+        if (order.getStatus() == null || order.getStatus() != 0) {
             throw new BizException(ErrorCode.ORDER_STATUS_ERROR);
         }
-        order.setStatus(1); // 待发货
+        List<OrderItem> items = orderItemMapper.selectList(
+                new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderSn, orderSn));
+        if (items == null || items.isEmpty()) {
+            throw new BizException("订单明细未生成");
+        }
+        boolean presale = order.getOrderType() != null && order.getOrderType() == 3;
+        if (!presale) {
+            for (OrderItem item : items) {
+                R<Void> confirmed = productFeign.confirmStock(item.getSkuId(), item.getQuantity());
+                if (confirmed == null || !confirmed.isSuccess()) {
+                    throw new BizException("确认库存失败");
+                }
+            }
+        }
+        if (order.getCouponId() != null) {
+            R<BigDecimal> used = marketingFeign.useCoupon(order.getCouponId(), order.getTotalAmount(), order.getUserId());
+            if (used == null || !used.isSuccess()) {
+                throw new BizException(used != null && used.getMsg() != null ? used.getMsg() : "优惠券核销失败");
+            }
+        }
+        if (order.getRedPacketId() != null) {
+            R<BigDecimal> used = marketingFeign.useRedPacket(order.getRedPacketId(), order.getTotalAmount(), order.getUserId());
+            if (used == null || !used.isSuccess()) {
+                throw new BizException(used != null && used.getMsg() != null ? used.getMsg() : "红包核销失败");
+            }
+        }
+        order.setStatus(1);
         order.setPaySn(paySn);
         order.setPayType(payType);
         order.setPayTime(LocalDateTime.now());
         orderMapper.updateById(order);
 
-        // 确认库存扣减 + 更新销量
-        List<OrderItem> items = orderItemMapper.selectList(
-                new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderSn, orderSn));
-        if (items != null) {
-            for (OrderItem item : items) {
-                try {
-                    productFeign.confirmStock(item.getSkuId(), item.getQuantity());
-                } catch (Exception e) {
-                    log.warn("确认库存失败, skuId={}, quantity={}", item.getSkuId(), item.getQuantity(), e);
-                }
-            }
-        }
-
-        // 核销优惠券
-        if (order.getCouponId() != null) {
-            try {
-                marketingFeign.useCoupon(order.getCouponId(), order.getTotalAmount(), order.getUserId());
-                log.info("优惠券已核销, couponId={}, userId={}", order.getCouponId(), order.getUserId());
-            } catch (Exception e) {
-                log.warn("优惠券核销失败, couponId={}, userId={}", order.getCouponId(), order.getUserId(), e);
-            }
-        }
-
-        // 核销红包
-        if (order.getRedPacketId() != null) {
-            try {
-                marketingFeign.useRedPacket(order.getRedPacketId(), order.getTotalAmount(), order.getUserId());
-                log.info("红包已核销, redPacketId={}, userId={}", order.getRedPacketId(), order.getUserId());
-            } catch (Exception e) {
-                log.warn("红包核销失败, redPacketId={}, userId={}", order.getRedPacketId(), order.getUserId(), e);
-            }
-        }
-
-        // 购物奖励积分
         try {
             pointsFeign.rewardPoints(order.getUserId(), order.getId(), order.getPayAmount());
-            log.info("购物积分已奖励, userId={}, orderId={}", order.getUserId(), order.getId());
         } catch (Exception e) {
             log.warn("购物积分奖励失败, userId={}, orderId={}", order.getUserId(), order.getId(), e);
         }
-
-        // 发送支付成功消息（通知库存服务确认扣减、通知商家等）
         try {
-            rocketMQTemplate.convertAndSend(MqConst.TOPIC_ORDER_PAY, orderSn);
+            String jsonMsg = String.format("{\"userId\":%d,\"orderSn\":\"%s\",\"payAmount\":%s}",
+                    order.getUserId(), orderSn, order.getPayAmount().toPlainString());
+            rocketMQTemplate.convertAndSend(MqConst.TOPIC_ORDER_PAY, jsonMsg);
         } catch (Exception e) {
             log.warn("发送订单支付成功消息失败, orderSn={}", orderSn, e);
         }
@@ -268,23 +282,12 @@ public class OrderService {
         if (order.getStatus() != 0) {
             throw new BizException(ErrorCode.ORDER_CANNOT_CANCEL);
         }
+        redisUtil.set(CANCEL_PENDING + orderSn, "1", 2, TimeUnit.HOURS);
         order.setStatus(4); // 已取消
         order.setCancelTime(LocalDateTime.now());
         order.setCancelReason(reason);
         orderMapper.updateById(order);
-
-        // 释放库存
-        List<OrderItem> cancelItems = orderItemMapper.selectList(
-                new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderSn, orderSn));
-        if (cancelItems != null) {
-            for (OrderItem item : cancelItems) {
-                try {
-                    productFeign.unlockStock(item.getSkuId(), item.getQuantity());
-                } catch (Exception e) {
-                    log.warn("释放库存失败, skuId={}, quantity={}", item.getSkuId(), item.getQuantity(), e);
-                }
-            }
-        }
+        releaseLockedStock(order);
 
         // 发送取消消息（释放库存）
         try {
@@ -319,7 +322,7 @@ public class OrderService {
     @Transactional(rollbackFor = Exception.class)
     public void delivery(String orderSn, String expressCompany, String expressNo, Long storeId) {
         Order order = getOrderBySn(orderSn);
-        if (order == null || !order.getStoreId().equals(storeId)) {
+        if (order == null || order.getStoreId() == null || !order.getStoreId().equals(storeId)) {
             throw new BizException(ErrorCode.ORDER_NOT_FOUND);
         }
         if (order.getStatus() != 1) {
@@ -405,6 +408,7 @@ public class OrderService {
         stats.put("unpaid", orderMapper.countByStatus(userId, 0));
         stats.put("unshipped", orderMapper.countByStatus(userId, 1));
         stats.put("shipped", orderMapper.countByStatus(userId, 2));
+        stats.put("completed", orderMapper.countByStatus(userId, 3));
         stats.put("afterSale", orderMapper.countByStatus(userId, 5));
         return stats;
     }
@@ -424,6 +428,9 @@ public class OrderService {
         }
         if (!order.getUserId().equals(userId)) {
             throw new BizException(ErrorCode.FORBIDDEN);
+        }
+        if (order.getStatus() == null || (order.getStatus() != 1 && order.getStatus() != 2 && order.getStatus() != 3)) {
+            throw new BizException("当前订单状态不能申请售后");
         }
 
         afterSale.setUserId(userId);
@@ -486,16 +493,37 @@ public class OrderService {
         if (!storeId.equals(sale.getStoreId())) {
             throw new BizException("无权操作该售后单");
         }
+        Order order = getOrderBySn(sale.getOrderSn());
+        if (order == null) {
+            throw new BizException(ErrorCode.ORDER_NOT_FOUND);
+        }
         if (action == 1) {
-            // 同意：仅退款直接完成，退货退款进入待退货
-            if (sale.getType() != null && sale.getType() == 0) {
-                sale.setStatus(3); // 仅退款 → 已完成
-            } else {
-                sale.setStatus(1); // 退货退款 → 待退货
+            BigDecimal refundAmount = order.getPayAmount() == null ? BigDecimal.ZERO : order.getPayAmount();
+            R<Void> refunded = payFeign.refund(order.getOrderSn(), refundAmount, reason == null ? "售后退款" : reason);
+            if (refunded == null || !refunded.isSuccess()) {
+                throw new BizException(refunded != null && refunded.getMsg() != null ? refunded.getMsg() : "退款失败");
             }
+            List<OrderItem> items = orderItemMapper.selectList(
+                    new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderSn, order.getOrderSn()));
+            if (items != null) {
+                for (OrderItem item : items) {
+                    R<Void> restored = productFeign.restoreStock(item.getSkuId(), item.getQuantity());
+                    if (restored == null || !restored.isSuccess()) {
+                        throw new BizException("回补库存失败");
+                    }
+                }
+            }
+            sale.setStatus(3);
+            sale.setRefundAmount(refundAmount);
+            order.setStatus(4);
+            order.setCancelTime(LocalDateTime.now());
+            order.setCancelReason("售后退款");
+            orderMapper.updateById(order);
         } else if (action == 2) {
-            sale.setStatus(4); // 已拒绝
+            sale.setStatus(4);
             sale.setRejectReason(reason);
+            order.setStatus(previousStatus(order));
+            orderMapper.updateById(order);
         } else {
             throw new BizException("无效的审核操作");
         }
@@ -684,6 +712,297 @@ public class OrderService {
         return stats;
     }
 
+    public Map<String, Object> getPayInfo(String orderSn) {
+        Order order = getOrderBySn(orderSn);
+        if (order == null) {
+            throw new BizException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        Map<String, Object> info = new HashMap<>();
+        info.put("orderSn", order.getOrderSn());
+        info.put("userId", order.getUserId());
+        info.put("status", order.getStatus());
+        info.put("payAmount", order.getPayAmount());
+        info.put("remark", order.getRemark());
+        return info;
+    }
+
+    public Order createPresaleDeposit(Long activityId, Long productId, BigDecimal deposit, String productName) {
+        Long userId = UserContext.requireUserId();
+        if (activityId == null || deposit == null || deposit.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BizException("预售定金参数不正确");
+        }
+        Order order = new Order();
+        order.setOrderSn(generateOrderSn());
+        order.setUserId(userId);
+        order.setOrderType(3);
+        order.setStatus(0);
+        order.setSource(0);
+        order.setTotalAmount(deposit);
+        order.setPayAmount(deposit);
+        order.setFreightAmount(BigDecimal.ZERO);
+        order.setDiscountAmount(BigDecimal.ZERO);
+        order.setCouponAmount(BigDecimal.ZERO);
+        order.setRedPacketAmount(BigDecimal.ZERO);
+        order.setFullReductionAmount(BigDecimal.ZERO);
+        order.setRemark("预售定金-" + activityId);
+        orderMapper.insert(order);
+
+        OrderItem item = new OrderItem();
+        item.setOrderId(order.getId());
+        item.setOrderSn(order.getOrderSn());
+        item.setSpuId(productId);
+        item.setProductName(productName != null ? productName : "预售商品");
+        item.setPrice(deposit);
+        item.setQuantity(1);
+        item.setTotalPrice(deposit);
+        item.setIsRefund(0);
+        orderItemMapper.insert(item);
+        scheduleTimeout(order.getOrderSn());
+        return order;
+    }
+
+    public void openFinalPayment(Long orderId, Long activityId, BigDecimal finalAmount) {
+        Long userId = UserContext.requireUserId();
+        Order order = orderMapper.selectById(orderId);
+        if (order == null || !userId.equals(order.getUserId())) {
+            throw new BizException(ErrorCode.ORDER_NOT_FOUND);
+        }
+        if (order.getOrderType() == null || order.getOrderType() != 3) {
+            throw new BizException("不是预售订单");
+        }
+        if (order.getRemark() == null || !order.getRemark().equals("预售定金-" + activityId)) {
+            throw new BizException("不是该活动的定金订单");
+        }
+        if (order.getStatus() == null || order.getStatus() != 1) {
+            throw new BizException("请先支付定金");
+        }
+        if (finalAmount == null || finalAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BizException("尾款金额不正确");
+        }
+        order.setTotalAmount(order.getTotalAmount().add(finalAmount));
+        order.setPayAmount(finalAmount);
+        order.setStatus(0);
+        order.setPaySn(null);
+        order.setPayTime(null);
+        order.setPayType(null);
+        order.setRemark("预售尾款-" + activityId);
+        orderMapper.updateById(order);
+        scheduleFinalTimeout(order.getOrderSn());
+    }
+
+    /**
+     * 超时未支付关单。已支付或已取消则直接返回。
+     */
+    public void systemCancelIfUnpaid(String orderSn) {
+        Order order = getOrderBySn(orderSn);
+        if (order == null || order.getStatus() == null || order.getStatus() != 0) {
+            return;
+        }
+        if (order.getRemark() != null && order.getRemark().startsWith("预售尾款-")) {
+            return;
+        }
+        order.setStatus(4);
+        order.setCancelTime(LocalDateTime.now());
+        order.setCancelReason("超时未支付");
+        orderMapper.updateById(order);
+        releaseLockedStock(order);
+    }
+
+    /**
+     * 尾款超时关单。定金阶段的延迟消息不会走到这里。
+     */
+    public void systemCancelFinal(String orderSn) {
+        Order order = getOrderBySn(orderSn);
+        if (order == null || order.getStatus() == null || order.getStatus() != 0) {
+            return;
+        }
+        if (order.getRemark() == null || !order.getRemark().startsWith("预售尾款-")) {
+            return;
+        }
+        order.setStatus(4);
+        order.setCancelTime(LocalDateTime.now());
+        order.setCancelReason("尾款超时未支付");
+        orderMapper.updateById(order);
+    }
+
+    /**
+     * 写入明细、锁定库存、清购物车，并投递 30 分钟关单消息。
+     */
+    public void onOrderCreated(String orderSn, Long orderId, List<CreateOrderDTO.OrderItemDTO> items) {
+        if ("1".equals(redisUtil.get(CANCEL_PENDING + orderSn))) {
+            log.info("订单已标记取消，跳过锁库存, orderSn={}", orderSn);
+            return;
+        }
+        Order order = getOrderBySn(orderSn);
+        if (order == null || order.getStatus() == null || order.getStatus() != 0) {
+            return;
+        }
+        Long itemCount = orderItemMapper.selectCount(
+                new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderSn, orderSn));
+        if (itemCount != null && itemCount > 0) {
+            scheduleTimeout(orderSn);
+            return;
+        }
+        List<Long> lockedSku = new ArrayList<>();
+        List<Integer> lockedQty = new ArrayList<>();
+        try {
+            for (CreateOrderDTO.OrderItemDTO itemDTO : items) {
+                OrderItem item = new OrderItem();
+                item.setOrderId(orderId);
+                item.setOrderSn(orderSn);
+                item.setSpuId(itemDTO.getSpuId());
+                item.setSkuId(itemDTO.getSkuId());
+                item.setProductName(itemDTO.getProductName());
+                item.setProductImage(itemDTO.getProductImage());
+                item.setSkuSpec(itemDTO.getSkuSpec());
+                item.setPrice(itemDTO.getPrice());
+                item.setQuantity(itemDTO.getQuantity());
+                item.setTotalPrice(itemDTO.getPrice().multiply(BigDecimal.valueOf(itemDTO.getQuantity())));
+                item.setStoreId(itemDTO.getStoreId());
+                item.setIsRefund(0);
+                orderItemMapper.insert(item);
+            }
+            for (CreateOrderDTO.OrderItemDTO itemDTO : items) {
+                R<Void> locked = productFeign.lockStock(itemDTO.getSkuId(), itemDTO.getQuantity());
+                if (locked == null || !locked.isSuccess()) {
+                    throw new BizException(locked != null && locked.getMsg() != null ? locked.getMsg() : "库存不足");
+                }
+                lockedSku.add(itemDTO.getSkuId());
+                lockedQty.add(itemDTO.getQuantity());
+            }
+        } catch (RuntimeException ex) {
+            for (int i = 0; i < lockedSku.size(); i++) {
+                try {
+                    productFeign.unlockStock(lockedSku.get(i), lockedQty.get(i));
+                } catch (Exception unlockEx) {
+                    log.warn("回滚已锁库存失败, skuId={}", lockedSku.get(i), unlockEx);
+                }
+            }
+            Order latest = getOrderBySn(orderSn);
+            if (latest != null && latest.getStatus() != null && latest.getStatus() == 0) {
+                latest.setStatus(4);
+                latest.setCancelTime(LocalDateTime.now());
+                latest.setCancelReason("库存锁定失败");
+                orderMapper.updateById(latest);
+            }
+            throw ex;
+        }
+        if ("1".equals(redisUtil.get(CANCEL_PENDING + orderSn))) {
+            for (int i = 0; i < lockedSku.size(); i++) {
+                productFeign.unlockStock(lockedSku.get(i), lockedQty.get(i));
+            }
+            return;
+        }
+        List<Long> skuIds = new ArrayList<>();
+        for (CreateOrderDTO.OrderItemDTO itemDTO : items) {
+            skuIds.add(itemDTO.getSkuId());
+        }
+        try {
+            cartFeign.removeAfterOrder(order.getUserId(), skuIds);
+        } catch (Exception e) {
+            log.warn("清理购物车失败, orderSn={}", orderSn, e);
+        }
+        scheduleTimeout(orderSn);
+    }
+
+    public void scheduleTimeout(String orderSn) {
+        sendTimeout(orderSn);
+    }
+
+    private void scheduleFinalTimeout(String orderSn) {
+        sendTimeout("FINAL:" + orderSn);
+    }
+
+    private void sendTimeout(String payload) {
+        try {
+            rocketMQTemplate.syncSend(MqConst.TOPIC_ORDER_TIMEOUT,
+                    MessageBuilder.withPayload(payload).build(), 3000, 16);
+        } catch (Exception e) {
+            log.warn("发送订单超时延迟消息失败, payload={}", payload, e);
+        }
+    }
+
+    private void releaseLockedStock(Order order) {
+        if (order.getOrderType() != null && order.getOrderType() == 3) {
+            if (order.getRemark() != null && order.getRemark().startsWith("预售定金-")) {
+                try {
+                    Long activityId = Long.parseLong(order.getRemark().substring("预售定金-".length()));
+                    R<Void> restored = marketingFeign.restorePresaleStock(activityId);
+                    if (restored == null || !restored.isSuccess()) {
+                        log.warn("回补预售库存失败, activityId={}", activityId);
+                    }
+                } catch (NumberFormatException e) {
+                    log.warn("预售活动编号无法解析, remark={}", order.getRemark());
+                }
+            }
+            return;
+        }
+        List<OrderItem> cancelItems = orderItemMapper.selectList(
+                new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderSn, order.getOrderSn()));
+        if (cancelItems != null) {
+            for (OrderItem item : cancelItems) {
+                R<Void> unlocked = productFeign.unlockStock(item.getSkuId(), item.getQuantity());
+                if (unlocked == null || !unlocked.isSuccess()) {
+                    log.warn("释放库存失败, skuId={}, msg={}", item.getSkuId(), unlocked == null ? null : unlocked.getMsg());
+                }
+            }
+        }
+        if (order.getOrderType() != null && order.getOrderType() == 1 && order.getRemark() != null
+                && order.getRemark().startsWith("秒杀活动-")) {
+            try {
+                Long activityId = Long.parseLong(order.getRemark().substring("秒杀活动-".length()));
+                R<Void> restored = marketingFeign.restoreSeckillStock(activityId);
+                if (restored == null || !restored.isSuccess()) {
+                    log.warn("回补秒杀库存失败, activityId={}", activityId);
+                }
+            } catch (NumberFormatException e) {
+                log.warn("秒杀活动编号无法解析, remark={}", order.getRemark());
+            }
+        }
+    }
+
+    private int previousStatus(Order order) {
+        if (order.getReceiveTime() != null || order.getCompleteTime() != null) {
+            return 3;
+        }
+        if (order.getDeliveryTime() != null) {
+            return 2;
+        }
+        return 1;
+    }
+
+    private BigDecimal moneyOrZero(Object value) {
+        if (value == null) {
+            return BigDecimal.ZERO;
+        }
+        try {
+            return new BigDecimal(value.toString()).setScale(2, RoundingMode.HALF_UP);
+        } catch (NumberFormatException e) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    private BigDecimal money(Object value) {
+        if (value == null) {
+            throw new BizException("商品价格缺失");
+        }
+        return new BigDecimal(value.toString()).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private Long asLong(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        String text = value.toString();
+        if (text.isBlank() || "null".equals(text)) {
+            return null;
+        }
+        return Long.parseLong(text);
+    }
+
     private String generateOrderSn() {
         String dateStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
         int seq = SEQUENCE.incrementAndGet() % 10000;
@@ -703,7 +1022,7 @@ public class OrderService {
         BigDecimal commission = new BigDecimal(totalAmount.toString()).multiply(new BigDecimal("0.05"));
         BigDecimal fee = new BigDecimal(totalAmount.toString()).multiply(new BigDecimal("0.01"));
         BigDecimal settlementAmount = new BigDecimal(totalAmount.toString())
-                .subtract(commission).subtract(fee).subtract(new BigDecimal(refundAmount.toString()));
+                .subtract(commission).subtract(fee);
 
         Map<String, Object> record = Map.of(
             "settleSn", "SETTLE-" + storeId + "-" + (startDate != null ? startDate : "all"),
@@ -712,6 +1031,7 @@ public class OrderService {
             "totalAmount", totalAmount,
             "commission", commission,
             "fee", fee,
+            "refundAmount", refundAmount,
             "settlementAmount", settlementAmount,
             "status", "pending",
             "settleTime", "-"

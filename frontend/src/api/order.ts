@@ -9,6 +9,13 @@ export function createOrder(data: any) {
   })
 }
 
+export function getOrderStats() {
+  return request({
+    url: '/order/stats',
+    method: 'get'
+  })
+}
+
 // 获取订单列表
 export function getOrderList(params: any) {
   return request({

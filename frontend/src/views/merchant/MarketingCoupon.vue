@@ -485,10 +485,27 @@ const submitForm = async () => {
 
   formSaving.value = true
   try {
-    const payload: any = {
+    let payload: any = {
       ...form,
       startTime: form.activityTime[0],
       endTime: form.activityTime[1]
+    }
+    if (pageType.value === 'combo') {
+      payload = {
+        combo: {
+          name: form.name,
+          comboPrice: form.comboPrice,
+          startTime: form.activityTime[0],
+          endTime: form.activityTime[1],
+          description: form.description
+        },
+        products: (form.comboProducts || [])
+          .filter(item => item.productId)
+          .map(item => ({
+            productId: item.productId,
+            quantity: item.quantity || 1
+          }))
+      }
     }
     if (editId.value) {
       payload.id = editId.value

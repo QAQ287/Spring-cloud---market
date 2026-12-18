@@ -6,6 +6,7 @@ import com.maket.common.exception.BizException;
 import com.maket.common.exception.ErrorCode;
 import com.maket.common.utils.RedisUtil;
 import com.maket.product.entity.ProductSku;
+import com.maket.product.mapper.FreightTemplateMapper;
 import com.maket.product.mapper.ProductSkuMapper;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +47,9 @@ class ProductServiceTest {
     private ProductSkuMapper skuMapper;
 
     @Mock
+    private FreightTemplateMapper freightTemplateMapper;
+
+    @Mock
     private RedisUtil redisUtil;
 
     @Mock
@@ -74,17 +78,13 @@ class ProductServiceTest {
             // Redis 中预存 100 件库存
             when(redisUtil.execute(any(DefaultRedisScript.class), eq(Collections.singletonList(STOCK_KEY)), eq("1")))
                     .thenReturn(99L); // 扣减后剩余 99
+            when(skuMapper.lockStock(SKU_ID, 1)).thenReturn(1);
 
             boolean result = productService.lockStock(SKU_ID, 1);
 
             assertTrue(result, "库存扣减应返回 true");
-            // 验证 MQ 发送了库存扣减消息
-            ArgumentCaptor<String> topicCaptor = ArgumentCaptor.forClass(String.class);
-            ArgumentCaptor<String> msgCaptor = ArgumentCaptor.forClass(String.class);
-            verify(rocketMQTemplate).convertAndSend(topicCaptor.capture(), msgCaptor.capture());
-            assertEquals(MqConst.TOPIC_STOCK_DEDUCT, topicCaptor.getValue());
-            assertTrue(msgCaptor.getValue().contains("\"type\":\"lock\""));
-            assertTrue(msgCaptor.getValue().contains("\"skuId\":" + SKU_ID));
+            verify(skuMapper).lockStock(SKU_ID, 1);
+            verify(rocketMQTemplate, never()).convertAndSend(anyString(), anyString());
         }
 
         @Test
@@ -92,10 +92,11 @@ class ProductServiceTest {
         void shouldLockMultipleStock() {
             when(redisUtil.execute(any(DefaultRedisScript.class), eq(Collections.singletonList(STOCK_KEY)), eq("5")))
                     .thenReturn(95L);
+            when(skuMapper.lockStock(SKU_ID, 5)).thenReturn(1);
 
             boolean result = productService.lockStock(SKU_ID, 5);
             assertTrue(result);
-            verify(rocketMQTemplate).convertAndSend(anyString(), contains("\"count\":5"));
+            verify(skuMapper).lockStock(SKU_ID, 5);
         }
     }
 
@@ -127,6 +128,7 @@ class ProductServiceTest {
             // 库存 1，扣 1 → 剩余 0，返回 0（成功）
             when(redisUtil.execute(any(DefaultRedisScript.class), eq(Collections.singletonList(STOCK_KEY)), eq("1")))
                     .thenReturn(0L);
+            when(skuMapper.lockStock(SKU_ID, 1)).thenReturn(1);
 
             // 返回 0 表示扣减成功（剩余 0）
             boolean result = productService.lockStock(SKU_ID, 1);
@@ -150,11 +152,12 @@ class ProductServiceTest {
             sku.setId(SKU_ID);
             sku.setStock(100);
             when(skuMapper.selectById(SKU_ID)).thenReturn(sku);
+            when(skuMapper.lockStock(SKU_ID, 1)).thenReturn(1);
 
             boolean result = productService.lockStock(SKU_ID, 1);
             assertTrue(result);
             verify(redisUtil).set(STOCK_KEY, "100");
-            verify(rocketMQTemplate).convertAndSend(anyString(), anyString());
+            verify(skuMapper).lockStock(SKU_ID, 1);
         }
 
         @Test
@@ -178,23 +181,13 @@ class ProductServiceTest {
     class MqFailure {
 
         @Test
-        @DisplayName("MQ 发送失败时应回补 Redis 库存")
-        void shouldRollbackStockWhenMqFails() {
-            // Redis 扣减成功
+        @DisplayName("数据库锁定失败时应回补 Redis 库存")
+        void shouldRollbackStockWhenDbLockFails() {
             when(redisUtil.execute(any(DefaultRedisScript.class), eq(Collections.singletonList(STOCK_KEY)), eq("1")))
                     .thenReturn(99L);
-            // MQ 发送失败
-            doThrow(new RuntimeException("RocketMQ 连接超时"))
-                    .when(rocketMQTemplate).convertAndSend(anyString(), anyString());
+            when(skuMapper.lockStock(SKU_ID, 1)).thenReturn(0);
 
-            // 应抛出异常，因为 MQ 失败后回补库存并抛出异常
-            // 注意：当前代码中 MQ 失败只回补了 Redis 库存，没有重新抛异常
-            // 这里验证的是回补行为
-            BizException ex = assertThrows(BizException.class,
-                    () -> productService.lockStock(SKU_ID, 1));
-
-            // 应调用 UNLOCK_STOCK_LUA 回补库存
-            // 验证 execute 被调用了两次：第一次扣减，第二次回补
+            assertThrows(BizException.class, () -> productService.lockStock(SKU_ID, 1));
             verify(redisUtil, times(2)).execute(any(DefaultRedisScript.class),
                     eq(Collections.singletonList(STOCK_KEY)), anyString());
         }
@@ -227,6 +220,7 @@ class ProductServiceTest {
             final AtomicInteger redisStock = new AtomicInteger(totalStock);
 
             // Mock Redis Lua 脚本执行 —— 用 AtomicInteger 模拟原子操作
+            when(skuMapper.lockStock(eq(SKU_ID), anyInt())).thenReturn(1);
             when(redisUtil.execute(any(DefaultRedisScript.class), eq(Collections.singletonList(STOCK_KEY)), anyString()))
                     .thenAnswer(invocation -> {
                         String countStr = invocation.getArgument(2, String.class);

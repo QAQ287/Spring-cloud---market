@@ -19,6 +19,13 @@ public class CartController {
 
     private final CartService cartService;
 
+    @Operation(summary = "下单后移除已购买商品")
+    @PostMapping("/internal/remove")
+    public R<Void> removeAfterOrder(@RequestParam("userId") Long userId, @RequestBody List<Long> skuIds) {
+        cartService.removeAfterOrder(userId, skuIds);
+        return R.ok();
+    }
+
     @Operation(summary = "添加到购物车")
     @PostMapping("/add")
     public R<Void> addToCart(@Valid @RequestBody CartItem item) {

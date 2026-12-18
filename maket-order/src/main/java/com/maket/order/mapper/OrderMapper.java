@@ -140,7 +140,7 @@ public interface OrderMapper extends BaseMapper<Order> {
     @Select("SELECT " +
             "  COUNT(*) AS orderCount, " +
             "  COALESCE(SUM(CASE WHEN status >= 1 THEN pay_amount ELSE 0 END), 0) AS totalAmount, " +
-            "  COALESCE(SUM(CASE WHEN status = 5 THEN pay_amount ELSE 0 END), 0) AS refundAmount " +
+            "  COALESCE(SUM(CASE WHEN status = 4 AND cancel_reason LIKE '售后退款%' THEN pay_amount ELSE 0 END), 0) AS refundAmount " +
             "FROM t_order " +
             "WHERE store_id = #{storeId} AND deleted = 0 " +
             "AND create_time >= STR_TO_DATE(#{startDate}, '%Y-%m-%d') " +

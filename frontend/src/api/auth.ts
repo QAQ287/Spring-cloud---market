@@ -65,3 +65,17 @@ export function logout() {
     method: 'post'
   })
 }
+
+export function logoutAllDevices() {
+  return request({
+    url: '/auth/logout/all',
+    method: 'post'
+  })
+}
+
+export function cancelAccount() {
+  return request({
+    url: '/auth/account/cancel',
+    method: 'post'
+  })
+}

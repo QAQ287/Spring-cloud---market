@@ -78,10 +78,10 @@ const loadUserRedPackets = async () => {
       const rpInfo = rpList.find((r: any) => r.id === record.redPacketId)
       return {
         ...record,
-        amount: rpInfo?.amount || 0,
-        name: rpInfo?.name || '红包（已过期/下架）',
-        minAmount: rpInfo?.minAmount || 0,
-        endTime: rpInfo?.endTime || record.useTime
+        amount: record.amount ?? rpInfo?.amount ?? 0,
+        name: record.name || rpInfo?.name || '红包',
+        minAmount: record.minAmount ?? rpInfo?.minAmount ?? 0,
+        endTime: record.endTime || rpInfo?.endTime || record.useTime
       }
     })
   } catch (error) {

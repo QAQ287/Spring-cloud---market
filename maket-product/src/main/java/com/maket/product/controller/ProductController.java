@@ -2,6 +2,7 @@ package com.maket.product.controller;
 
 import com.maket.common.result.PageResult;
 import com.maket.common.result.R;
+import com.maket.product.entity.FreightTemplate;
 import com.maket.common.utils.UserContext;
 import com.maket.product.config.ProductBlockHandlers;
 import com.maket.product.entity.*;
@@ -14,6 +15,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -76,6 +78,12 @@ public class ProductController {
         // 规格参数回显
         vo.setSpecParams(spu.getSpecValues());
         return R.ok(vo);
+    }
+
+    @Operation(summary = "SKU成交价快照（下单计价）")
+    @GetMapping("/sku/item/{skuId}")
+    public R<Map<String, Object>> getSkuQuote(@PathVariable("skuId") Long skuId) {
+        return R.ok(productService.getSkuQuote(skuId));
     }
 
     @Operation(summary = "获取商品SKU列表")
@@ -163,6 +171,19 @@ public class ProductController {
         // 编辑时传了skuList才更新SKU；未传则只更新SPU字段（如库存调整走专用接口）
         productService.updateProduct(dto, dto.getSkuList(), storeId);
         return R.ok();
+    }
+
+    @Operation(summary = "运费模板列表")
+    @GetMapping("/merchant/freight/list")
+    public R<List<FreightTemplate>> listFreightTemplates() {
+        return R.ok(productService.listFreightTemplates());
+    }
+
+    @Operation(summary = "新增运费模板")
+    @PostMapping("/merchant/freight")
+    public R<Long> saveFreightTemplate(@RequestParam("name") String name,
+                                       @RequestParam("fee") BigDecimal fee) {
+        return R.ok(productService.saveFreightTemplate(name, fee));
     }
 
     @Operation(summary = "商家调整商品库存")
@@ -267,6 +288,19 @@ public class ProductController {
     public R<Void> confirmStock(@PathVariable("skuId") Long skuId, @RequestParam("count") int count) {
         productService.confirmStock(skuId, count);
         return R.ok();
+    }
+
+    @Operation(summary = "退款回补库存")
+    @PostMapping("/stock/restore/{skuId}")
+    public R<Void> restoreStock(@PathVariable("skuId") Long skuId, @RequestParam("count") int count) {
+        productService.restoreStock(skuId, count);
+        return R.ok();
+    }
+
+    @Operation(summary = "累计销量")
+    @GetMapping("/stats/sales-total")
+    public R<Long> getSalesTotal() {
+        return R.ok(productService.getTotalSales());
     }
 
     // ==================== 商家评价管理 ====================

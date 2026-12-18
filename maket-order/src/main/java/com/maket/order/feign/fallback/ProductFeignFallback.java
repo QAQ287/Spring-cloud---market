@@ -6,6 +6,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.openfeign.FallbackFactory;
 import org.springframework.stereotype.Component;
 
+import java.util.Map;
+
 /**
  * 商品服务 Feign 熔断降级工厂（P1-2）
  * <p>
@@ -36,6 +38,18 @@ public class ProductFeignFallback implements FallbackFactory<ProductFeign> {
             public R<Void> confirmStock(Long skuId, int count) {
                 log.warn("[FeignFallback] confirmStock 降级 skuId={} count={}", skuId, count);
                 return R.fail(503, "商品服务不可用，库存确认失败");
+            }
+
+            @Override
+            public R<Void> restoreStock(Long skuId, int count) {
+                log.warn("[FeignFallback] restoreStock 降级 skuId={} count={}", skuId, count);
+                return R.fail(503, "商品服务不可用，库存回补失败");
+            }
+
+            @Override
+            public R<Map<String, Object>> getSkuQuote(Long skuId) {
+                log.warn("[FeignFallback] getSkuQuote 降级 skuId={}", skuId);
+                return R.fail(503, "商品服务不可用，无法获取成交价");
             }
         };
     }

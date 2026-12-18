@@ -4,6 +4,7 @@ import cn.dev33.satoken.stp.StpUtil;
 import feign.RequestInterceptor;
 import feign.RequestTemplate;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -14,6 +15,9 @@ import org.springframework.web.context.request.ServletRequestAttributes;
  */
 @Configuration
 public class FeignConfig {
+
+    @Value("${maket.internal-token:maket-internal}")
+    private String internalToken;
 
     @Bean
     public RequestInterceptor requestInterceptor() {
@@ -36,10 +40,17 @@ public class FeignConfig {
                     if (userId != null && !userId.isEmpty()) {
                         template.header("X-User-Id", userId);
                     }
-                    // 传递用户角色
+                    // 传递用户角色和用户类型
                     String userRole = request.getHeader("X-User-Role");
                     if (userRole != null) {
                         template.header("X-User-Role", userRole);
+                    }
+                    String userType = request.getHeader("X-User-Type");
+                    if (userType != null) {
+                        template.header("X-User-Type", userType);
+                    }
+                    if (internalToken != null && !internalToken.isEmpty()) {
+                        template.header("X-Internal-Token", internalToken);
                     }
                     // 传递店铺ID
                     String storeId = request.getHeader("X-Store-Id");

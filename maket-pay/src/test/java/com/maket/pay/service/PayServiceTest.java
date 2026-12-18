@@ -4,9 +4,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.maket.common.constant.MqConst;
 import com.maket.common.exception.BizException;
 import com.maket.common.exception.ErrorCode;
+import com.maket.common.result.R;
 import com.maket.common.utils.RedisUtil;
 import com.maket.pay.entity.PayOrder;
 import com.maket.pay.feign.OrderFeignClient;
+import com.maket.pay.feign.UserFeign;
 import com.maket.pay.mapper.PayOrderMapper;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,6 +24,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -53,6 +56,9 @@ class PayServiceTest {
 
     @Mock
     private OrderFeignClient orderFeignClient;
+
+    @Mock
+    private UserFeign userFeign;
 
     @InjectMocks
     private PayService payService;
@@ -89,6 +95,7 @@ class PayServiceTest {
         void shouldHandlePayNotifySuccessfully() {
             PayOrder payOrder = buildPayOrder(0); // 待支付
             when(payOrderMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(payOrder);
+            when(orderFeignClient.payCallback(ORDER_SN, PAY_SN, 0)).thenReturn(R.ok());
 
             String result = payService.handlePayNotify(PAY_SN, TRADE_NO, NOTIFY_DATA);
 
@@ -106,9 +113,8 @@ class PayServiceTest {
             verify(orderFeignClient).payCallback(ORDER_SN, PAY_SN, 0);
 
             // 4. MQ 异步通知（双保险）
-            verify(rocketMQTemplate).convertAndSend(eq(MqConst.TOPIC_PAY_SUCCESS), eq(ORDER_SN));
-            // 同时发送消息推送通知
-            verify(rocketMQTemplate).convertAndSend(eq(MqConst.TOPIC_ORDER_PAY), anyString());
+            verify(rocketMQTemplate).convertAndSend(eq(MqConst.TOPIC_PAY_SUCCESS), contains(ORDER_SN));
+            verify(rocketMQTemplate, never()).convertAndSend(eq(MqConst.TOPIC_ORDER_PAY), anyString());
         }
     }
 
@@ -188,13 +194,10 @@ class PayServiceTest {
             doThrow(new RuntimeException("Order service unavailable"))
                     .when(orderFeignClient).payCallback(ORDER_SN, PAY_SN, 0);
 
-            // 不应抛出异常，应正常完成
-            String result = payService.handlePayNotify(PAY_SN, TRADE_NO, NOTIFY_DATA);
-
-            assertEquals("SUCCESS", result, "Feign 失败不应影响主流程");
-            // MQ 仍正常发送（双保险的第二路）
-            verify(rocketMQTemplate).convertAndSend(eq(MqConst.TOPIC_PAY_SUCCESS), eq(ORDER_SN));
-            verify(rocketMQTemplate).convertAndSend(eq(MqConst.TOPIC_ORDER_PAY), anyString());
+            assertThrows(BizException.class, () -> payService.handlePayNotify(PAY_SN, TRADE_NO, NOTIFY_DATA));
+            verify(payOrderMapper, never()).updateById(any());
+            verify(rocketMQTemplate).convertAndSend(eq(MqConst.TOPIC_PAY_SUCCESS), contains(ORDER_SN));
+            verify(rocketMQTemplate, never()).convertAndSend(eq(MqConst.TOPIC_ORDER_PAY), anyString());
         }
 
         @Test
@@ -202,7 +205,7 @@ class PayServiceTest {
         void shouldNotThrowWhenMqFails() {
             PayOrder payOrder = buildPayOrder(0);
             when(payOrderMapper.selectOne(any(LambdaQueryWrapper.class))).thenReturn(payOrder);
-            // MQ 发送失败
+            when(orderFeignClient.payCallback(ORDER_SN, PAY_SN, 0)).thenReturn(R.ok());
             doThrow(new RuntimeException("RocketMQ broker down"))
                     .when(rocketMQTemplate).convertAndSend(anyString(), anyString());
 
@@ -246,6 +249,10 @@ class PayServiceTest {
             RLock mockLock = mock(RLock.class);
             when(redisUtil.tryGetLock(eq("pay:lock:" + ORDER_SN), eq(0L), eq(5L), eq(TimeUnit.SECONDS)))
                     .thenReturn(mockLock);
+            when(orderFeignClient.getPayInfo(ORDER_SN)).thenReturn(R.ok(Map.of(
+                    "userId", USER_ID,
+                    "status", 0,
+                    "payAmount", new BigDecimal("99.00"))));
             when(payOrderMapper.selectCount(any(LambdaQueryWrapper.class))).thenReturn(1L);
 
             BizException ex = assertThrows(BizException.class,

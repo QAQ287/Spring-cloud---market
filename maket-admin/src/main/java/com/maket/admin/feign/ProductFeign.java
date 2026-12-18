@@ -18,7 +18,7 @@ public interface ProductFeign {
     @GetMapping("/product/stats/total")
     R<Long> getTotalProducts();
 
-    @GetMapping("/product/stats/sales")
+    @GetMapping("/product/stats/sales-total")
     R<Long> getTotalSales();
 
     /** 商品分类占比（供运营大盘） */

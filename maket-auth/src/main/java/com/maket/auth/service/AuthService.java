@@ -14,6 +14,7 @@ import com.maket.auth.dto.ResetPasswordDTO;
 import com.maket.auth.entity.User;
 import com.maket.auth.feign.AdminRbacFeign;
 import com.maket.auth.feign.StoreFeign;
+import com.maket.auth.feign.UserFeign;
 import com.maket.auth.mapper.UserMapper;
 import com.maket.auth.vo.LoginVO;
 import com.maket.common.constant.RedisKeyConst;
@@ -43,6 +44,7 @@ public class AuthService {
     private final RedisUtil redisUtil;
     private final StoreFeign storeFeign;
     private final AdminRbacFeign adminRbacFeign;
+    private final UserFeign userFeign;
 
     /**
      * 用户登录
@@ -203,6 +205,30 @@ public class AuthService {
      */
     public void logout() {
         StpUtil.logout();
+    }
+
+    public void logoutAll() {
+        long userId = StpUtil.getLoginIdAsLong();
+        StpUtil.kickout(userId);
+    }
+
+    public void cancelAccount() {
+        long userId = StpUtil.getLoginIdAsLong();
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new BizException(ErrorCode.USER_NOT_FOUND);
+        }
+        user.setStatus(0);
+        userMapper.updateById(user);
+        try {
+            R<Void> disabled = userFeign.disable(userId);
+            if (disabled == null || !disabled.isSuccess()) {
+                log.warn("同步注销用户资料失败, userId={}, msg={}", userId, disabled == null ? null : disabled.getMsg());
+            }
+        } catch (Exception e) {
+            log.warn("同步注销用户资料异常, userId={}", userId, e);
+        }
+        StpUtil.kickout(userId);
     }
 
     /**
@@ -578,6 +604,7 @@ public class AuthService {
     private void setUserPermission(User user) {
         Integer userType = user.getUserType();
         if (userType == null) userType = 0;
+        StpUtil.getSession().set("userType", userType);
 
         switch (userType) {
             case 2 -> {

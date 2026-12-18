@@ -194,14 +194,15 @@ import { ElMessage } from 'element-plus'
 import { createOrder } from '@/api/order'
 import { getAddressList, addAddress } from '@/api/address'
 import { getSelectedItems } from '@/api/cart'
-import { getProductDetail, getSkuList } from '@/api/product'
-import { getUserCoupons, getAvailableCoupons } from '@/api/coupon'
-import { getUserRedPackets, getAvailableRedPackets } from '@/api/redpacket'
+import { getProductDetail, getSkuList, getSkuQuote } from '@/api/product'
+import { getUserCoupons } from '@/api/coupon'
+import { getUserRedPackets } from '@/api/redpacket'
 import { getActiveFullReductions, calculateFullReduction } from '@/api/full-reduction'
 
 const generateIdempotentToken = () => {
   return Date.now().toString(36) + Math.random().toString(36).substr(2)
 }
+const idempotentToken = ref(generateIdempotentToken())
 
 const router = useRouter()
 const route = useRoute()
@@ -291,13 +292,11 @@ const loadAddresses = async () => {
 
 const loadCoupons = async () => {
   try {
-    const [userRes, availableRes] = await Promise.all([
-      getUserCoupons(0),
-      getAvailableCoupons()
-    ])
-    const userCouponIds = ((userRes.data || []) as any[]).map((item: any) => item.couponId)
-    const availableList = (availableRes.data || []) as any[]
-    usableCoupons.value = availableList.filter((coupon: any) => userCouponIds.includes(coupon.id))
+    const userRes = await getUserCoupons(0)
+    usableCoupons.value = ((userRes.data || []) as any[]).map((item: any) => ({
+      ...item,
+      id: item.couponId
+    }))
   } catch (error) {
     console.error(error)
   }
@@ -329,6 +328,7 @@ const loadBuyNowItem = async (skuId: number | string, quantity: number) => {
       storeId: product.storeId,
       storeName: product.storeName
     }]
+    await refreshFreight()
   } catch (error) {
     console.error(error)
   }
@@ -354,9 +354,25 @@ const loadSelectedCartItems = async (cartIds: string) => {
       storeId: item.storeId,
       storeName: item.storeName
     }))
+    await refreshFreight()
   } catch (error) {
     console.error(error)
   }
+}
+
+const refreshFreight = async () => {
+  let maxFee = 0
+  for (const item of orderItems.value) {
+    if (!item.skuId) continue
+    try {
+      const res = await getSkuQuote(item.skuId)
+      const fee = Number(res.data?.freightFee) || 0
+      if (fee > maxFee) maxFee = fee
+    } catch (error) {
+      console.error(error)
+    }
+  }
+  freightAmount.value = maxFee
 }
 
 const handleCouponChange = (couponId: number) => {
@@ -381,13 +397,11 @@ const handleCouponChange = (couponId: number) => {
 
 const loadRedPackets = async () => {
   try {
-    const [userRes, availableRes] = await Promise.all([
-      getUserRedPackets(0),
-      getAvailableRedPackets()
-    ])
-    const userRpIds = ((userRes.data || []) as any[]).map((item: any) => item.redPacketId)
-    const availableList = (availableRes.data || []) as any[]
-    usableRedPackets.value = availableList.filter((rp: any) => userRpIds.includes(rp.id))
+    const userRes = await getUserRedPackets(0)
+    usableRedPackets.value = ((userRes.data || []) as any[]).map((item: any) => ({
+      ...item,
+      id: item.redPacketId
+    }))
   } catch (error) {
     console.error(error)
   }
@@ -504,7 +518,7 @@ const handleSubmitOrder = async () => {
       orderType: 0,
       source: 0,
       remark: '',
-      idempotentToken: generateIdempotentToken()
+      idempotentToken: idempotentToken.value
     })
 
     ElMessage.success('订单创建成功')

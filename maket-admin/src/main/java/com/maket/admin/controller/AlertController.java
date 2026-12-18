@@ -5,6 +5,7 @@ import com.maket.admin.entity.AlertRule;
 import com.maket.admin.service.AlertService;
 import com.maket.common.result.PageResult;
 import com.maket.common.result.R;
+import com.maket.common.utils.UserContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +23,11 @@ import java.util.List;
 public class AlertController {
 
     private final AlertService alertService;
+
+    @ModelAttribute
+    public void requireAdmin() {
+        UserContext.requireAdmin();
+    }
 
     // ==================== 告警规则管理 ====================
 

@@ -219,8 +219,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getStoreOrderList, deliveryOrder } from '@/api/merchant'
 import { getOrderDetail, getOrderItems } from '@/api/order'
-import request from '@/utils/request'
-
 const route = useRoute()
 const router = useRouter()
 
@@ -370,24 +368,13 @@ const handleOrderAction = (cmd: string, row: any) => {
 }
 
 const confirmModifyPrice = async () => {
-  try {
-    await request({
-      url: `/order/store/modify-price/${priceForm.orderSn}`,
-      method: 'put',
-      data: { newAmount: priceForm.newAmount, reason: priceForm.reason }
-    })
-    ElMessage.success('价格已修改')
-    priceDialogVisible.value = false
-    loadOrders()
-  } catch (e: any) {
-    ElMessage.error(e?.data?.msg || '修改失败')
-  }
+  priceDialogVisible.value = false
+  ElMessage.info('修改价格功能未开放')
 }
 
 const handleExport = async () => {
-  // TODO: 实际导出
-  ElMessage.success('导出任务已创建，请稍后查看下载记录')
   showExportDialog.value = false
+  ElMessage.info('导出功能未开放')
 }
 </script>
 

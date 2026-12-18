@@ -67,6 +67,34 @@ public class OrderController {
         return R.ok(orderService.getOrderDetail(orderSn));
     }
 
+    @Operation(summary = "支付单读取订单应付金额")
+    @GetMapping("/pay-info/{orderSn}")
+    public R<Map<String, Object>> getPayInfo(@PathVariable("orderSn") String orderSn) {
+        return R.ok(orderService.getPayInfo(orderSn));
+    }
+
+    @Operation(summary = "预售定金订单")
+    @PostMapping("/presale/deposit")
+    public R<Map<String, Object>> createPresaleDeposit(@RequestParam("activityId") Long activityId,
+                                                       @RequestParam("productId") Long productId,
+                                                       @RequestParam("deposit") java.math.BigDecimal deposit,
+                                                       @RequestParam(value = "productName", required = false) String productName) {
+        Order order = orderService.createPresaleDeposit(activityId, productId, deposit, productName);
+        Map<String, Object> data = new java.util.HashMap<>();
+        data.put("id", order.getId());
+        data.put("orderSn", order.getOrderSn());
+        return R.ok(data);
+    }
+
+    @Operation(summary = "预售尾款待支付")
+    @PostMapping("/presale/final")
+    public R<Void> openFinalPayment(@RequestParam("orderId") Long orderId,
+                                    @RequestParam("activityId") Long activityId,
+                                    @RequestParam("finalAmount") java.math.BigDecimal finalAmount) {
+        orderService.openFinalPayment(orderId, activityId, finalAmount);
+        return R.ok();
+    }
+
     @Operation(summary = "订单明细")
     @GetMapping("/items/{orderSn}")
     public R<List<OrderItem>> getOrderItems(@PathVariable("orderSn") String orderSn) {

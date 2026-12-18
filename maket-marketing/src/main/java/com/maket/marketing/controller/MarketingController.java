@@ -1,5 +1,7 @@
 package com.maket.marketing.controller;
 
+import com.maket.common.exception.BizException;
+import com.maket.common.exception.ErrorCode;
 import com.maket.common.result.R;
 import com.maket.marketing.dto.CreateComboDTO;
 import com.maket.marketing.entity.*;
@@ -7,7 +9,9 @@ import com.maket.marketing.service.MarketingService;
 import com.maket.marketing.vo.UserCouponVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -20,6 +24,9 @@ import java.util.List;
 public class MarketingController {
 
     private final MarketingService marketingService;
+
+    @Value("${maket.internal-token:maket-internal}")
+    private String internalToken;
 
     // ==================== 优惠券 ====================
     @Operation(summary = "可领取优惠券列表")
@@ -53,6 +60,13 @@ public class MarketingController {
                                             @RequestParam("orderAmount") BigDecimal orderAmount,
                                             @RequestParam("userId") Long userId) {
         return R.ok(marketingService.useCouponInternal(couponId, orderAmount, userId));
+    }
+
+    @GetMapping("/coupon/preview/internal/{couponId}")
+    public R<BigDecimal> previewCoupon(@PathVariable("couponId") Long couponId,
+                                       @RequestParam("orderAmount") BigDecimal orderAmount,
+                                       @RequestParam("userId") Long userId) {
+        return R.ok(marketingService.previewCoupon(couponId, orderAmount, userId));
     }
 
     // ==================== 红包 ====================
@@ -89,6 +103,13 @@ public class MarketingController {
         return R.ok(marketingService.useRedPacketInternal(redPacketId, orderAmount, userId));
     }
 
+    @GetMapping("/redpacket/preview/internal/{redPacketId}")
+    public R<BigDecimal> previewRedPacket(@PathVariable("redPacketId") Long redPacketId,
+                                          @RequestParam("orderAmount") BigDecimal orderAmount,
+                                          @RequestParam("userId") Long userId) {
+        return R.ok(marketingService.previewRedPacket(redPacketId, orderAmount, userId));
+    }
+
     // ==================== 满减 ====================
     @Operation(summary = "进行中的满减活动")
     @GetMapping("/full-reduction/active")
@@ -120,6 +141,17 @@ public class MarketingController {
     @PostMapping("/presale/final-payment")
     public R<Void> payFinalPayment(@RequestParam("activityId") Long activityId, @RequestParam("orderId") Long orderId) {
         marketingService.payFinalPayment(activityId, orderId);
+        return R.ok();
+    }
+
+    @Operation(summary = "回补预售库存")
+    @PostMapping("/presale/stock/restore/{activityId}")
+    public R<Void> restorePresaleStock(@PathVariable("activityId") Long activityId, HttpServletRequest request) {
+        String token = request.getHeader("X-Internal-Token");
+        if (token == null || !token.equals(internalToken)) {
+            throw new BizException(ErrorCode.FORBIDDEN);
+        }
+        marketingService.restorePresaleStock(activityId);
         return R.ok();
     }
 
@@ -173,6 +205,12 @@ public class MarketingController {
     }
 
     @Operation(summary = "预热秒杀库存到Redis")
+    @PostMapping("/seckill/stock/restore/{activityId}")
+    public R<Void> restoreSeckillStock(@PathVariable("activityId") Long activityId) {
+        marketingService.restoreSeckillStock(activityId);
+        return R.ok();
+    }
+
     @PostMapping("/seckill/{activityId}/warmup")
     public R<Void> warmUpSeckillStock(@PathVariable("activityId") Long activityId) {
         marketingService.initSeckillStock(activityId);

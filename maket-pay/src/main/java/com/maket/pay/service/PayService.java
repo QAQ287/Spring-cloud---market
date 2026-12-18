@@ -6,9 +6,11 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.maket.common.constant.MqConst;
 import com.maket.common.exception.BizException;
 import com.maket.common.exception.ErrorCode;
+import com.maket.common.result.R;
 import com.maket.common.utils.RedisUtil;
 import com.maket.pay.entity.PayOrder;
 import com.maket.pay.feign.OrderFeignClient;
+import com.maket.pay.feign.UserFeign;
 import com.maket.pay.mapper.PayOrderMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +37,7 @@ public class PayService {
     private final RedisUtil redisUtil;
     private final RocketMQTemplate rocketMQTemplate;
     private final OrderFeignClient orderFeignClient;
+    private final UserFeign userFeign;
     private static final Snowflake SNOWFLAKE = IdUtil.getSnowflake(2, 1);
 
     /**
@@ -52,12 +55,31 @@ public class PayService {
         }
 
         try {
+            R<java.util.Map<String, Object>> infoR = orderFeignClient.getPayInfo(orderSn);
+            if (infoR == null || !infoR.isSuccess() || infoR.getData() == null) {
+                throw new BizException(infoR != null && infoR.getMsg() != null ? infoR.getMsg() : "订单不存在");
+            }
+            java.util.Map<String, Object> info = infoR.getData();
+            Long orderUserId = asLong(info.get("userId"));
+            if (orderUserId == null || !orderUserId.equals(userId)) {
+                throw new BizException(ErrorCode.ORDER_NOT_FOUND);
+            }
+            Integer status = asInt(info.get("status"));
+            if (status == null || status != 0) {
+                throw new BizException(ErrorCode.ORDER_STATUS_ERROR);
+            }
+            BigDecimal payAmount = money(info.get("payAmount"));
+            if (amount != null && amount.compareTo(payAmount) != 0) {
+                log.warn("忽略前端支付金额, orderSn={}, clientAmount={}, payAmount={}", orderSn, amount, payAmount);
+            }
+
             // 检查是否已支付
             Long count = payOrderMapper.selectCount(
                     new LambdaQueryWrapper<PayOrder>()
                             .eq(PayOrder::getOrderSn, orderSn)
                             .eq(PayOrder::getStatus, 1));
-            if (count > 0) {
+            String remark = info.get("remark") == null ? "" : info.get("remark").toString();
+            if (count > 0 && !remark.startsWith("预售尾款-")) {
                 throw new BizException(ErrorCode.ORDER_ALREADY_PAID);
             }
 
@@ -66,7 +88,7 @@ public class PayService {
             payOrder.setPaySn("PAY" + SNOWFLAKE.nextIdStr());
             payOrder.setOrderSn(orderSn);
             payOrder.setUserId(userId);
-            payOrder.setAmount(amount);
+            payOrder.setAmount(payAmount);
             payOrder.setPayChannel(payChannel);
             payOrder.setStatus(0);
             payOrderMapper.insert(payOrder);
@@ -75,8 +97,34 @@ public class PayService {
             Map<String, Object> result = new HashMap<>();
             result.put("paySn", payOrder.getPaySn());
             result.put("orderSn", orderSn);
-            result.put("amount", amount);
+            result.put("amount", payOrder.getAmount());
             result.put("payChannel", payChannel);
+
+            if (payChannel != null && payChannel == 2) {
+                R<Void> deducted = userFeign.changeBalance(userId, payAmount, 2, "PAY:" + payOrder.getPaySn(), "余额支付");
+                if (deducted == null || !deducted.isSuccess()) {
+                    throw new BizException(deducted != null && deducted.getMsg() != null ? deducted.getMsg() : "余额扣减失败");
+                }
+                try {
+                    R<Void> callback = orderFeignClient.payCallback(orderSn, payOrder.getPaySn(), payChannel);
+                    if (callback == null || !callback.isSuccess()) {
+                        throw new BizException(callback != null && callback.getMsg() != null ? callback.getMsg() : "订单状态更新失败");
+                    }
+                } catch (RuntimeException ex) {
+                    try {
+                        userFeign.changeBalance(userId, payAmount, 1, "PAY-ROLLBACK:" + payOrder.getPaySn(), "余额支付回滚");
+                    } catch (Exception rollbackEx) {
+                        log.error("余额回滚失败, paySn={}", payOrder.getPaySn(), rollbackEx);
+                    }
+                    throw ex;
+                }
+                payOrder.setStatus(1);
+                payOrder.setTradeNo("BAL" + payOrder.getPaySn());
+                payOrder.setPayTime(LocalDateTime.now());
+                payOrderMapper.updateById(payOrder);
+                result.put("paid", true);
+                return result;
+            }
 
             switch (payChannel) {
                 case 0 -> {
@@ -89,10 +137,7 @@ public class PayService {
                     result.put("tradeNo", "ali_" + payOrder.getPaySn());
                     result.put("payUrl", "https://openapi.alipay.com/gateway.do?xxx");
                 }
-                case 2 -> {
-                    // 余额支付 - 直接扣款
-                    handleBalancePay(payOrder);
-                }
+                default -> throw new BizException("不支持的支付渠道");
             }
             return result;
         } finally {
@@ -116,33 +161,35 @@ public class PayService {
             return "SUCCESS"; // 幂等处理
         }
 
-        // 更新支付单
+        R<Void> callback;
+        try {
+            callback = orderFeignClient.payCallback(payOrder.getOrderSn(), payOrder.getPaySn(), payOrder.getPayChannel());
+        } catch (Exception e) {
+            publishPaySuccess(payOrder);
+            throw new BizException("订单状态更新失败");
+        }
+        if (callback == null || !callback.isSuccess()) {
+            publishPaySuccess(payOrder);
+            throw new BizException(callback != null && callback.getMsg() != null ? callback.getMsg() : "订单状态更新失败");
+        }
+
         payOrder.setStatus(1);
         payOrder.setTradeNo(tradeNo);
         payOrder.setPayTime(LocalDateTime.now());
         payOrder.setNotifyData(notifyData);
         payOrderMapper.updateById(payOrder);
-
-        // 同步通知订单服务更新订单状态
-        notifyOrderPaySuccess(payOrder);
-
-        // 发送支付成功消息
-        try {
-            rocketMQTemplate.convertAndSend(MqConst.TOPIC_PAY_SUCCESS, payOrder.getOrderSn());
-            // 同时发送订单支付消息给消息服务（用于推送通知）
-            sendOrderPayMessage(payOrder);
-        } catch (Exception e) {
-            log.warn("发送支付成功消息失败, orderSn={}", payOrder.getOrderSn(), e);
-        }
+        publishPaySuccess(payOrder);
         log.info("支付成功, paySn={}, orderSn={}", paySn, payOrder.getOrderSn());
         return "SUCCESS";
     }
 
-    private void notifyOrderPaySuccess(PayOrder payOrder) {
+    private void publishPaySuccess(PayOrder payOrder) {
         try {
-            orderFeignClient.payCallback(payOrder.getOrderSn(), payOrder.getPaySn(), payOrder.getPayChannel());
+            String json = String.format("{\"orderSn\":\"%s\",\"paySn\":\"%s\",\"payType\":%d}",
+                    payOrder.getOrderSn(), payOrder.getPaySn(), payOrder.getPayChannel());
+            rocketMQTemplate.convertAndSend(MqConst.TOPIC_PAY_SUCCESS, json);
         } catch (Exception e) {
-            log.warn("同步通知订单服务支付状态失败, orderSn={}", payOrder.getOrderSn(), e);
+            log.warn("发送支付成功补偿消息失败, orderSn={}", payOrder.getOrderSn(), e);
         }
     }
 
@@ -157,6 +204,17 @@ public class PayService {
                         .eq(PayOrder::getStatus, 1));
         if (payOrder == null) {
             throw new BizException(ErrorCode.REFUND_FAILED);
+        }
+        if (refundAmount == null || payOrder.getAmount() == null
+                || refundAmount.compareTo(payOrder.getAmount()) > 0) {
+            throw new BizException("退款金额超过实付金额");
+        }
+        if (payOrder.getPayChannel() != null && payOrder.getPayChannel() == 2) {
+            R<Void> credited = userFeign.changeBalance(payOrder.getUserId(), refundAmount, 1,
+                    "REFUND:" + orderSn, reason);
+            if (credited == null || !credited.isSuccess()) {
+                throw new BizException(credited != null && credited.getMsg() != null ? credited.getMsg() : "余额退回失败");
+            }
         }
 
         // 调用第三方退款API（模拟）
@@ -179,41 +237,30 @@ public class PayService {
                         .last("LIMIT 1"));
     }
 
-    /**
-     * 余额支付
-     */
-    private void handleBalancePay(PayOrder payOrder) {
-        // TODO: 调用用户余额扣款接口
-        payOrder.setStatus(1);
-        payOrder.setTradeNo("BALANCE_" + payOrder.getPaySn());
-        payOrder.setPayTime(LocalDateTime.now());
-        payOrderMapper.updateById(payOrder);
-
-        // 同步通知订单服务更新订单状态
-        notifyOrderPaySuccess(payOrder);
-
-        // 发送支付成功消息
-        try {
-            rocketMQTemplate.convertAndSend(MqConst.TOPIC_PAY_SUCCESS, payOrder.getOrderSn());
-            // 同时发送订单支付消息给消息服务（用于推送通知）
-            sendOrderPayMessage(payOrder);
-        } catch (Exception e) {
-            log.warn("发送支付成功消息失败, orderSn={}", payOrder.getOrderSn(), e);
+    private BigDecimal money(Object value) {
+        if (value == null) {
+            throw new BizException("订单金额缺失");
         }
+        return new BigDecimal(value.toString());
     }
 
-    /**
-     * 发送订单支付消息（JSON格式），供消息服务消费
-     */
-    private void sendOrderPayMessage(PayOrder payOrder) {
-        try {
-            String jsonMsg = String.format(
-                "{\"userId\":%d,\"orderSn\":\"%s\",\"payAmount\":%s}",
-                payOrder.getUserId(), payOrder.getOrderSn(), payOrder.getAmount().toString());
-            rocketMQTemplate.convertAndSend(MqConst.TOPIC_ORDER_PAY, jsonMsg);
-            log.info("已发送订单支付通知消息: orderSn={}, userId={}", payOrder.getOrderSn(), payOrder.getUserId());
-        } catch (Exception e) {
-            log.warn("发送订单支付通知消息失败: orderSn={}", payOrder.getOrderSn(), e);
+    private Long asLong(Object value) {
+        if (value == null) {
+            return null;
         }
+        if (value instanceof Number number) {
+            return number.longValue();
+        }
+        return Long.parseLong(value.toString());
+    }
+
+    private Integer asInt(Object value) {
+        if (value == null) {
+            return null;
+        }
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        return Integer.parseInt(value.toString());
     }
 }

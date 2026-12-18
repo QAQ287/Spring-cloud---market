@@ -1,10 +1,12 @@
 package com.maket.marketing.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.maket.common.entity.BaseEntity;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
@@ -24,4 +26,13 @@ public class UserRedPacket extends BaseEntity {
     private Long orderId;
     /** 使用时间 */
     private LocalDateTime useTime;
+
+    @TableField(exist = false)
+    private String name;
+    @TableField(exist = false)
+    private BigDecimal amount;
+    @TableField(exist = false)
+    private BigDecimal minAmount;
+    @TableField(exist = false)
+    private LocalDateTime endTime;
 }

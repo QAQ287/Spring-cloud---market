@@ -20,6 +20,20 @@ export function getProductDetail(id: number | string) {
 }
 
 // 获取商品SKU列表
+export function getSkuQuote(skuId: number | string) {
+  return request({
+    url: `/product/sku/item/${skuId}`,
+    method: 'get'
+  })
+}
+
+export function getFreightTemplates() {
+  return request({
+    url: '/merchant/freight/list',
+    method: 'get'
+  })
+}
+
 export function getSkuList(spuId: number | string) {
   return request({
     url: `/product/sku/${spuId}`,

@@ -155,7 +155,7 @@ import { ref, reactive, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores/user'
-import { sendSmsCode } from '@/api/auth'
+import { sendSmsCode, logoutAllDevices, cancelAccount } from '@/api/auth'
 import { updateUserInfo, updatePhone, updatePassword } from '@/api/user'
 import { uploadAvatar } from '@/api/file'
 
@@ -385,35 +385,32 @@ const changePassword = async () => {
 
 // 退出所有设备
 const logoutAll = async () => {
+  showLogoutAll.value = false
   loggingOut.value = true
   try {
-    // TODO: 调用后端接口
-    await new Promise(resolve => setTimeout(resolve, 500))
-    ElMessage.success('已退出所有设备')
-    showLogoutAll.value = false
+    await logoutAllDevices()
     userStore.logout()
+    ElMessage.success('已退出所有设备')
     router.push('/login')
-  } catch (error) {
-    console.error(error)
+  } catch (error: any) {
+    ElMessage.error(error?.message || '退出失败')
   } finally {
     loggingOut.value = false
   }
 }
 
-// 注销账号
 const deleteAccount = async () => {
-  deletingAccount.value = true
+  showDeleteAccount.value = false
+  loggingOut.value = true
   try {
-    // TODO: 调用后端接口
-    await new Promise(resolve => setTimeout(resolve, 500))
-    ElMessage.success('账号已注销')
-    showDeleteAccount.value = false
+    await cancelAccount()
     userStore.logout()
-    router.push('/')
-  } catch (error) {
-    console.error(error)
+    ElMessage.success('账号已注销')
+    router.push('/login')
+  } catch (error: any) {
+    ElMessage.error(error?.message || '注销失败')
   } finally {
-    deletingAccount.value = false
+    loggingOut.value = false
   }
 }
 </script>

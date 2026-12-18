@@ -64,6 +64,20 @@ public class AuthController {
         return R.ok();
     }
 
+    @Operation(summary = "退出所有设备")
+    @PostMapping("/logout/all")
+    public R<Void> logoutAll() {
+        authService.logoutAll();
+        return R.ok();
+    }
+
+    @Operation(summary = "注销账号")
+    @PostMapping("/account/cancel")
+    public R<Void> cancelAccount() {
+        authService.cancelAccount();
+        return R.ok();
+    }
+
     @Operation(summary = "重置密码")
     @PostMapping("/password/reset")
     public R<Void> resetPassword(@Valid @RequestBody ResetPasswordDTO dto) {

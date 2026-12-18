@@ -24,6 +24,11 @@ public class BillController {
 
     private final BillService billService;
 
+    @ModelAttribute
+    public void requireMerchant() {
+        UserContext.requireMerchantOrAdmin();
+    }
+
     @Operation(summary = "生成日结账单")
     @PostMapping("/daily")
     public R<StoreBill> generateDailyBill() {

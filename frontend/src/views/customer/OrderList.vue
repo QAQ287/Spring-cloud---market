@@ -95,13 +95,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, watch } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getOrderList, cancelOrder, confirmReceive } from '@/api/order'
 import { submitEvaluation } from '@/api/product'
 
 const router = useRouter()
+const route = useRoute()
 
 const activeTab = ref('all')
 const orders = ref<any[]>([])
@@ -112,10 +113,6 @@ const evaluateDialogVisible = ref(false)
 const evaluateOrderItems = ref<any[]>([])
 const evaluateOrderSn = ref('')
 const evaluateLoading = ref(false)
-
-onMounted(() => {
-  loadOrders()
-})
 
 const loadOrders = async () => {
   try {
@@ -131,6 +128,13 @@ const loadOrders = async () => {
     console.error(error)
   }
 }
+
+watch(() => route.query.status, () => {
+  const status = route.query.status
+  activeTab.value = status === undefined || status === null || status === '' ? 'all' : String(status)
+  currentPage.value = 1
+  loadOrders()
+}, { immediate: true })
 
 const getStatusType = (status: number) => {
   const types: Record<number, string> = {

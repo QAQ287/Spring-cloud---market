@@ -114,43 +114,43 @@ public class MarketingFeignFallback implements FallbackFactory<MarketingFeign> {
 
             // ==================== 状态更新 ====================
             @Override
-            public R<Void> updateCouponStatus(Long id, String status) {
+            public R<Void> updateCouponStatus(Long id, Integer status) {
                 log.warn("[FeignFallback] updateCouponStatus 降级 id={} status={}", id, status);
                 return R.fail(503, SERVICE_DOWN + "，优惠券状态更新失败");
             }
 
             @Override
-            public R<Void> updateSeckillStatus(Long id, String status) {
+            public R<Void> updateSeckillStatus(Long id, Integer status) {
                 log.warn("[FeignFallback] updateSeckillStatus 降级 id={} status={}", id, status);
                 return R.fail(503, SERVICE_DOWN + "，秒杀活动状态更新失败");
             }
 
             @Override
-            public R<Void> updateGroupBuyStatus(Long id, String status) {
+            public R<Void> updateGroupBuyStatus(Long id, Integer status) {
                 log.warn("[FeignFallback] updateGroupBuyStatus 降级 id={} status={}", id, status);
                 return R.fail(503, SERVICE_DOWN + "，拼团活动状态更新失败");
             }
 
             @Override
-            public R<Void> updatePresaleStatus(Long id, String status) {
+            public R<Void> updatePresaleStatus(Long id, Integer status) {
                 log.warn("[FeignFallback] updatePresaleStatus 降级 id={} status={}", id, status);
                 return R.fail(503, SERVICE_DOWN + "，预售活动状态更新失败");
             }
 
             @Override
-            public R<Void> updateFullReductionStatus(Long id, String status) {
+            public R<Void> updateFullReductionStatus(Long id, Integer status) {
                 log.warn("[FeignFallback] updateFullReductionStatus 降级 id={} status={}", id, status);
                 return R.fail(503, SERVICE_DOWN + "，满减活动状态更新失败");
             }
 
             @Override
-            public R<Void> updateComboStatus(Long id, String status) {
+            public R<Void> updateComboStatus(Long id, Integer status) {
                 log.warn("[FeignFallback] updateComboStatus 降级 id={} status={}", id, status);
                 return R.fail(503, SERVICE_DOWN + "，组合套餐状态更新失败");
             }
 
             @Override
-            public R<Void> updateDistributionStatus(Long id, String status) {
+            public R<Void> updateDistributionStatus(Long id, Integer status) {
                 log.warn("[FeignFallback] updateDistributionStatus 降级 id={} status={}", id, status);
                 return R.fail(503, SERVICE_DOWN + "，分销活动状态更新失败");
             }

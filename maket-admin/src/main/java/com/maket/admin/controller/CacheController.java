@@ -2,6 +2,7 @@ package com.maket.admin.controller;
 
 import com.maket.common.cache.CacheWarmUpService;
 import com.maket.common.result.R;
+import com.maket.common.utils.UserContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -19,6 +20,11 @@ import java.util.Map;
 public class CacheController {
 
     private final CacheWarmUpService cacheWarmUpService;
+
+    @ModelAttribute
+    public void requireAdmin() {
+        UserContext.requireAdmin();
+    }
 
     @Operation(summary = "触发缓存预热")
     @PostMapping("/warmup")

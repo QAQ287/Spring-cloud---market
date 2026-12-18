@@ -263,13 +263,18 @@ public class AdminService {
         // 3. 商品数据
         try {
             R<Long> totalProductsResult = productFeign.getTotalProducts();
-            data.put("totalProducts", totalProductsResult.getData() != null ? totalProductsResult.getData() : 0L);
-
-            R<Long> totalSalesResult = productFeign.getTotalSales();
-            data.put("totalSales", totalSalesResult.getData() != null ? totalSalesResult.getData() : 0L);
+            data.put("totalProducts", totalProductsResult != null && totalProductsResult.getData() != null
+                    ? totalProductsResult.getData() : 0L);
         } catch (Exception e) {
-            log.warn("获取商品统计数据失败: {}", e.getMessage());
+            log.warn("获取商品数量失败: {}", e.getMessage());
             data.put("totalProducts", 0L);
+        }
+        try {
+            R<Long> totalSalesResult = productFeign.getTotalSales();
+            data.put("totalSales", totalSalesResult != null && totalSalesResult.getData() != null
+                    ? totalSalesResult.getData() : 0L);
+        } catch (Exception e) {
+            log.warn("获取销量失败: {}", e.getMessage());
             data.put("totalSales", 0L);
         }
 

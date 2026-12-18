@@ -80,10 +80,7 @@ service.interceptors.response.use(
       if (res.code === 401) {
         const userStore = useUserStore()
         userStore.logout()
-        // 避免在登录页重复跳转
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login'
-        }
+        redirectToLogin()
       }
 
       return Promise.reject(new Error(res.msg || '操作失败'))
@@ -100,13 +97,24 @@ service.interceptors.response.use(
     if (error.response?.status === 401) {
       const userStore = useUserStore()
       userStore.logout()
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login'
-      }
+      redirectToLogin()
     }
 
     return Promise.reject(error)
   }
 )
+
+function redirectToLogin() {
+  const path = window.location.pathname
+  const appType = import.meta.env.VITE_APP_TYPE
+  const loginPage = appType === 'merchant' ? '/merchant/login'
+    : appType === 'admin' ? '/admin/login'
+    : '/login'
+  if (path === loginPage || path === '/login' || path === '/merchant/login' || path === '/admin/login') {
+    return
+  }
+  const redirect = encodeURIComponent(path + window.location.search)
+  window.location.href = `${loginPage}?redirect=${redirect}`
+}
 
 export default service

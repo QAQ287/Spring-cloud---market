@@ -2,6 +2,7 @@ package com.maket.admin.controller;
 
 import com.maket.common.monitor.MetricsCollector;
 import com.maket.common.result.R;
+import com.maket.common.utils.UserContext;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,11 @@ import java.util.Map;
 public class MonitorController {
 
     private final MetricsCollector metricsCollector;
+
+    @ModelAttribute
+    public void requireAdmin() {
+        UserContext.requireAdmin();
+    }
 
     @Operation(summary = "获取系统指标")
     @GetMapping("/metrics")

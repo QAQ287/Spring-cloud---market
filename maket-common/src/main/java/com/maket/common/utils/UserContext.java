@@ -1,6 +1,8 @@
 package com.maket.common.utils;
 
 import cn.dev33.satoken.stp.StpUtil;
+import com.maket.common.exception.BizException;
+import com.maket.common.exception.ErrorCode;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -12,6 +14,7 @@ public class UserContext {
 
     private static final String HEADER_USER_ID = "X-User-Id";
     private static final String HEADER_USER_ROLE = "X-User-Role";
+    private static final String HEADER_USER_TYPE = "X-User-Type";
     private static final String HEADER_STORE_ID = "X-Store-Id";
 
     /**
@@ -79,17 +82,52 @@ public class UserContext {
     }
 
     /**
-     * 判断当前用户是否为管理员
+     * 判断当前用户是否为管理员。优先看网关下发的用户类型，业务服务的 Sa-Token 会话不共享。
      */
     public static boolean isAdmin() {
-        return StpUtil.hasRole("admin");
+        if ("2".equals(header(HEADER_USER_TYPE)) || "admin".equals(header(HEADER_USER_ROLE))) {
+            return true;
+        }
+        try {
+            return StpUtil.hasRole("admin");
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /**
-     * 判断当前用户是否为商家
+     * 判断当前用户是否为商家。
      */
     public static boolean isMerchant() {
-        return StpUtil.hasRole("merchant");
+        if ("1".equals(header(HEADER_USER_TYPE)) || "merchant".equals(header(HEADER_USER_ROLE))) {
+            return true;
+        }
+        try {
+            return StpUtil.hasRole("merchant");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public static void requireAdmin() {
+        if (!isAdmin()) {
+            throw new BizException(ErrorCode.FORBIDDEN);
+        }
+    }
+
+    public static void requireMerchantOrAdmin() {
+        if (!isAdmin() && !isMerchant()) {
+            throw new BizException(ErrorCode.FORBIDDEN);
+        }
+    }
+
+    private static String header(String name) {
+        HttpServletRequest request = getRequest();
+        if (request == null) {
+            return null;
+        }
+        String value = request.getHeader(name);
+        return value == null || value.isEmpty() ? null : value;
     }
 
     /**
@@ -142,8 +180,12 @@ public class UserContext {
      * 获取当前登录用户角色
      */
     public static String getUserRole() {
+        String role = header(HEADER_USER_ROLE);
+        if (role != null) {
+            return role;
+        }
         try {
-            return StpUtil.getSession().getString("userRole");
+            return StpUtil.getSession().getString("role");
         } catch (Exception e) {
             return null;
         }

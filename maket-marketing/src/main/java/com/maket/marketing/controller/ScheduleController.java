@@ -1,5 +1,6 @@
 package com.maket.marketing.controller;
 
+import com.maket.common.utils.UserContext;
 import com.maket.marketing.entity.ActivitySchedule;
 import com.maket.marketing.service.ScheduleService;
 import com.maket.common.result.R;
@@ -20,6 +21,11 @@ import java.util.List;
 public class ScheduleController {
 
     private final ScheduleService scheduleService;
+
+    @ModelAttribute
+    public void requireMerchant() {
+        UserContext.requireMerchantOrAdmin();
+    }
 
     @Operation(summary = "创建排期")
     @PostMapping("/create")

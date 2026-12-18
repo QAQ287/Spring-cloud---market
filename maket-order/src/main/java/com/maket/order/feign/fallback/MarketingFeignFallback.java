@@ -33,6 +33,31 @@ public class MarketingFeignFallback implements FallbackFactory<MarketingFeign> {
                 log.warn("[FeignFallback] useRedPacket 降级 redPacketId={} userId={}", redPacketId, userId);
                 return R.fail(503, "营销服务不可用，红包抵扣降级为 0");
             }
+
+            @Override
+            public R<BigDecimal> previewCoupon(Long couponId, BigDecimal orderAmount, Long userId) {
+                return R.fail(503, "营销服务不可用，优惠券不可用");
+            }
+
+            @Override
+            public R<BigDecimal> previewRedPacket(Long redPacketId, BigDecimal orderAmount, Long userId) {
+                return R.fail(503, "营销服务不可用，红包不可用");
+            }
+
+            @Override
+            public R<BigDecimal> calculateFullReduction(BigDecimal orderAmount, Long storeId) {
+                return R.fail(503, "营销服务不可用");
+            }
+
+            @Override
+            public R<Void> restoreSeckillStock(Long activityId) {
+                return R.fail(503, "营销服务不可用，秒杀库存回补失败");
+            }
+
+            @Override
+            public R<Void> restorePresaleStock(Long activityId) {
+                return R.fail(503, "营销服务不可用，预售库存回补失败");
+            }
         };
     }
 }

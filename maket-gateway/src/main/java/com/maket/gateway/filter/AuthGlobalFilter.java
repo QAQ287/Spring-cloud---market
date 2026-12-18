@@ -35,7 +35,7 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
         this.redisTemplate = redisTemplate;
     }
 
-    // 白名单路径 - 不需要登录
+    // 前缀白名单。评价、搜索、Banner 按方法和精确路径单独判断，避免写接口被公开。
     private static final List<String> WHITE_LIST = List.of(
             "/api/auth/login",
             "/api/auth/register",
@@ -44,12 +44,9 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             "/api/product/list",
             "/api/product/detail",
             "/api/product/sku",
-            "/api/product/evaluation",
             "/api/product/recommend",
             "/api/product/search",
             "/api/product/category",
-            "/api/search",
-            "/api/admin/banner",
             "/api/question/list",
             "/api/store/info",
             "/api/home",
@@ -67,11 +64,8 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             return chain.filter(exchange);
         }
 
-        // 白名单放行
-        for (String white : WHITE_LIST) {
-            if (path.startsWith(white)) {
-                return chain.filter(exchange);
-            }
+        if (isPublic(path, method)) {
+            return chain.filter(exchange);
         }
 
         // 从请求头读取 token 并校验登录状态
@@ -94,24 +88,66 @@ public class AuthGlobalFilter implements GlobalFilter, Ordered {
             return writeUnauthorized(exchange, "登录已过期，请重新登录");
         }
 
-        // 传递用户信息到下游服务
+        // 传递用户信息到下游服务。客户端自带的内部令牌一律丢掉，只允许服务间 Feign 自己带上。
         ServerHttpRequest.Builder mutateBuilder = request.mutate()
+                .headers(headers -> headers.remove("X-Internal-Token"))
                 .header("X-User-Id", String.valueOf(loginId));
 
         // 从 Sa-Token session 读取店铺ID并下发给下游（商家登录时由 auth 服务绑定到 session）
         // 说明：各业务服务使用不同的 Redis database，Sa-Token session 跨服务不共享，
         // 必须由网关统一从 session 读取并通过请求头下发给下游，否则 B 端接口拿不到 storeId。
         try {
-            Object storeId = StpUtil.getSessionByLoginId(loginId).get("X-Store-Id");
+            var session = StpUtil.getSessionByLoginId(loginId);
+            Object storeId = session.get("X-Store-Id");
             if (storeId != null) {
                 mutateBuilder.header("X-Store-Id", String.valueOf(storeId));
             }
+            Object userType = session.get("userType");
+            if (userType != null) {
+                mutateBuilder.header("X-User-Type", String.valueOf(userType));
+            }
+            Object role = session.get("role");
+            if (role != null) {
+                mutateBuilder.header("X-User-Role", String.valueOf(role));
+            }
         } catch (Exception e) {
-            log.warn("[Auth] 读取店铺ID失败, loginId={}, err={}", loginId, e.getMessage());
+            log.warn("[Auth] 读取登录会话失败, loginId={}, err={}", loginId, e.getMessage());
         }
 
         ServerHttpRequest mutateRequest = mutateBuilder.build();
         return chain.filter(exchange.mutate().request(mutateRequest).build());
+    }
+
+    /**
+     * 未登录可访问的路径。写接口和统计接口不在此列。
+     */
+    private boolean isPublic(String path, HttpMethod method) {
+        if (method == HttpMethod.POST && (
+                "/api/auth/password/reset".equals(path)
+                        || "/api/auth/staff/activate".equals(path)
+                        || "/api/pay/notify/wechat".equals(path)
+                        || "/api/pay/notify/alipay".equals(path))) {
+            return true;
+        }
+        if (method == HttpMethod.GET) {
+            if ("/api/admin/banner/list".equals(path)
+                    || "/api/search".equals(path)
+                    || "/api/search/suggest".equals(path)
+                    || "/api/search/hot".equals(path)) {
+                return true;
+            }
+            String evalPrefix = "/api/product/evaluation/";
+            if (path.startsWith(evalPrefix)) {
+                String id = path.substring(evalPrefix.length());
+                return !id.isEmpty() && id.chars().allMatch(Character::isDigit);
+            }
+        }
+        for (String white : WHITE_LIST) {
+            if (path.startsWith(white)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -185,9 +185,7 @@
           <el-col :span="6">
             <el-form-item label="运费模板">
               <el-select v-model="form.freightTemplateId" placeholder="请选择" style="width:100%;">
-                <el-option label="包邮" :value="0" />
-                <el-option label="按件计费" :value="1" />
-                <el-option label="按重计费" :value="2" />
+                <el-option v-for="item in freightOptions" :key="item.value" :label="item.label" :value="item.value" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -242,6 +240,7 @@ import { ref, reactive, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { createProduct, updateProduct } from '@/api/merchant'
+import { getFreightTemplates } from '@/api/product'
 import { getProductDetail } from '@/api/product'
 import { getCategoryTree, getBrandList } from '@/api/product'
 import { uploadProductImage } from '@/api/file'
@@ -256,6 +255,11 @@ const imageInputRef = ref()
 const specParams = reactive<{ key: string; value: string }[]>([])
 const categoryOptions = ref<any[]>([])
 const brandList = ref<any[]>([])
+const freightOptions = ref<{ label: string; value: number }[]>([
+  { label: '包邮', value: 0 },
+  { label: '按件计费', value: 1 },
+  { label: '按重计费', value: 2 }
+])
 
 const publishMode = ref<'draft' | 'now' | 'schedule'>('now')
 const selectedSpecTemplate = ref('')
@@ -313,6 +317,22 @@ onMounted(async () => {
     brandList.value = res.data || []
   } catch (e) {
     console.error('获取品牌列表失败', e)
+  }
+
+  try {
+    const res = await getFreightTemplates()
+    const list = res.data || []
+    if (list.length) {
+      freightOptions.value = [
+        { label: '包邮', value: 0 },
+        ...list.map((item: any) => ({
+          label: `${item.name}（¥${Number(item.fee).toFixed(2)}）`,
+          value: Number(item.id)
+        }))
+      ]
+    }
+  } catch (e) {
+    console.error('获取运费模板失败', e)
   }
 
   if (isEdit.value) {

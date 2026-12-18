@@ -46,6 +46,7 @@ spring:
           predicates:
             - Path=/api/product/**,/api/category/**,/api/question/**,/api/audit/**
           filters:
+            - RewritePath=/api/category/(?<segment>.*), /api/product/category/$\{segment}
             - StripPrefix=1
         # 搜索服务
         - id: maket-search
@@ -81,12 +82,36 @@ spring:
           predicates:
             - Path=/api/marketing/**,/api/coupon/**,/api/seckill/**,/api/group-buy/**
           filters:
+            - RewritePath=/api/coupon/(?<segment>.*), /api/marketing/coupon/$\{segment}
+            - RewritePath=/api/seckill/(?<segment>.*), /api/marketing/seckill/$\{segment}
+            - RewritePath=/api/group-buy/(?<segment>.*), /api/marketing/group-buy/$\{segment}
             - StripPrefix=1
+        # 商家商品接口挂在商品服务 /product/merchant
+        - id: maket-product-merchant
+          uri: lb://maket-product
+          predicates:
+            - Path=/api/merchant/**
+          filters:
+            - RewritePath=/api/merchant/(?<segment>.*), /product/merchant/$\{segment}
         # 商家服务
         - id: maket-store
           uri: lb://maket-store
           predicates:
-            - Path=/api/store/**,/api/merchant/**
+            - Path=/api/store/**,/api/bill/**
+          filters:
+            - StripPrefix=1
+        # 活动排期
+        - id: maket-marketing-schedule
+          uri: lb://maket-marketing
+          predicates:
+            - Path=/api/schedule/**
+          filters:
+            - StripPrefix=1
+        # 运营监控、告警、缓存预热
+        - id: maket-admin-ops
+          uri: lb://maket-admin
+          predicates:
+            - Path=/api/monitor/**,/api/alert/**,/api/cache/**
           filters:
             - StripPrefix=1
         # 文件访问代理（通过 admin 服务读取 MinIO，设置正确响应头）
@@ -102,6 +127,7 @@ spring:
           predicates:
             - Path=/api/admin/**,/api/analysis/**,/api/file/upload/**
           filters:
+            - RewritePath=/api/analysis/(?<segment>.*), /api/admin/analysis/$\{segment}
             - StripPrefix=1
         # 消息服务
         - id: maket-message
@@ -110,11 +136,11 @@ spring:
             - Path=/api/message/**
           filters:
             - StripPrefix=1
-        # 用户扩展服务（会员、积分、行为）
+        # 用户扩展服务（会员、积分、行为、省市区）
         - id: maket-user-ext
           uri: lb://maket-user
           predicates:
-            - Path=/api/member/**,/api/points/**,/api/behavior/**
+            - Path=/api/member/**,/api/points/**,/api/behavior/**,/api/common/**
           filters:
             - StripPrefix=1
     sentinel:

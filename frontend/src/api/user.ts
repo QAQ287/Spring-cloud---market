@@ -36,3 +36,7 @@ export function updatePassword(oldPassword: string, newPassword: string) {
     params: { oldPassword, newPassword }
   })
 }
+
+export function getBalance() {
+  return request.get('/user/balance')
+}

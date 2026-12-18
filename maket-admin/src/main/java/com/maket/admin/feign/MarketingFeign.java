@@ -53,31 +53,31 @@ public interface MarketingFeign {
     @PostMapping("/marketing/full-reduction/create")
     R<?> createFullReduction(@RequestBody Map<String, Object> params);
 
-    @PostMapping("/marketing/combo/create")
+    @PostMapping("/marketing/combo")
     R<?> createCombo(@RequestBody Map<String, Object> params);
 
     @PostMapping("/marketing/distribution/create")
     R<?> createDistribution(@RequestBody Map<String, Object> params);
 
     // ==================== 状态更新 ====================
-    @PutMapping("/marketing/coupon/status/{id}")
-    R<Void> updateCouponStatus(@PathVariable("id") Long id, @RequestParam("status") String status);
+    @PutMapping("/marketing/coupon/list/status/{id}")
+    R<Void> updateCouponStatus(@PathVariable("id") Long id, @RequestParam("status") Integer status);
 
-    @PutMapping("/marketing/seckill/status/{id}")
-    R<Void> updateSeckillStatus(@PathVariable("id") Long id, @RequestParam("status") String status);
+    @PutMapping("/marketing/seckill/list/status/{id}")
+    R<Void> updateSeckillStatus(@PathVariable("id") Long id, @RequestParam("status") Integer status);
 
-    @PutMapping("/marketing/group-buy/status/{id}")
-    R<Void> updateGroupBuyStatus(@PathVariable("id") Long id, @RequestParam("status") String status);
+    @PutMapping("/marketing/group-buy/list/status/{id}")
+    R<Void> updateGroupBuyStatus(@PathVariable("id") Long id, @RequestParam("status") Integer status);
 
-    @PutMapping("/marketing/presale/status/{id}")
-    R<Void> updatePresaleStatus(@PathVariable("id") Long id, @RequestParam("status") String status);
+    @PutMapping("/marketing/presale/list/status/{id}")
+    R<Void> updatePresaleStatus(@PathVariable("id") Long id, @RequestParam("status") Integer status);
 
-    @PutMapping("/marketing/full-reduction/status/{id}")
-    R<Void> updateFullReductionStatus(@PathVariable("id") Long id, @RequestParam("status") String status);
+    @PutMapping("/marketing/full-reduction/list/status/{id}")
+    R<Void> updateFullReductionStatus(@PathVariable("id") Long id, @RequestParam("status") Integer status);
 
-    @PutMapping("/marketing/combo/status/{id}")
-    R<Void> updateComboStatus(@PathVariable("id") Long id, @RequestParam("status") String status);
+    @PutMapping("/marketing/combo/list/status/{id}")
+    R<Void> updateComboStatus(@PathVariable("id") Long id, @RequestParam("status") Integer status);
 
-    @PutMapping("/marketing/distribution/status/{id}")
-    R<Void> updateDistributionStatus(@PathVariable("id") Long id, @RequestParam("status") String status);
+    @PutMapping("/marketing/distribution/list/status/{id}")
+    R<Void> updateDistributionStatus(@PathVariable("id") Long id, @RequestParam("status") Integer status);
 }

@@ -47,6 +47,20 @@ export function getBehaviorStats() {
 /**
  * 获取浏览历史
  */
+export function deleteBrowseHistory(id: number | string) {
+  return request({
+    url: `/behavior/history/${id}`,
+    method: 'delete'
+  })
+}
+
+export function clearBrowseHistory() {
+  return request({
+    url: '/behavior/history',
+    method: 'delete'
+  })
+}
+
 export function getBrowseHistory(page = 1, size = 20) {
   return request({
     url: '/behavior/history',

@@ -9,9 +9,12 @@ import com.maket.common.constant.MqConst;
 import com.maket.common.exception.BizException;
 import com.maket.common.exception.ErrorCode;
 import com.maket.common.result.PageResult;
+import com.maket.common.result.R;
 import com.maket.common.utils.RedisUtil;
 import com.maket.common.utils.UserContext;
 import com.maket.marketing.entity.*;
+import com.maket.marketing.feign.OrderFeign;
+import com.maket.marketing.feign.UserFeign;
 import com.maket.marketing.mapper.*;
 import com.maket.marketing.vo.UserCouponVO;
 import lombok.RequiredArgsConstructor;
@@ -50,6 +53,8 @@ public class MarketingService {
     private final PresaleActivityMapper presaleMapper;
     private final ComboActivityMapper comboMapper;
     private final ComboProductMapper comboProductMapper;
+    private final OrderFeign orderFeign;
+    private final UserFeign userFeign;
     private final RedisUtil redisUtil;
     private final StringRedisTemplate redisTemplate;
     private final RocketMQTemplate rocketMQTemplate;
@@ -161,33 +166,23 @@ public class MarketingService {
     @Transactional(rollbackFor = Exception.class)
     public BigDecimal useCoupon(Long couponId, BigDecimal orderAmount) {
         Long userId = UserContext.requireUserId();
-        UserCoupon userCoupon = userCouponMapper.selectOne(
-                new LambdaQueryWrapper<UserCoupon>()
-                        .eq(UserCoupon::getUserId, userId)
-                        .eq(UserCoupon::getCouponId, couponId)
-                        .eq(UserCoupon::getStatus, 0));
-        if (userCoupon == null) {
-            throw new BizException(ErrorCode.COUPON_NOT_FOUND);
-        }
-        Coupon coupon = couponMapper.selectById(couponId);
-        if (coupon.getEndTime().isBefore(LocalDateTime.now())) {
-            throw new BizException(ErrorCode.COUPON_EXPIRED);
-        }
-        // 检查使用条件
-        if (orderAmount.compareTo(coupon.getMinAmount()) < 0) {
-            throw new BizException(ErrorCode.COUPON_NOT_MEET);
-        }
-        // 计算优惠
-        BigDecimal discount = BigDecimal.ZERO;
-        switch (coupon.getType()) {
-            case 0, 2 -> discount = coupon.getDiscountAmount();
-            case 1 -> discount = orderAmount.multiply(coupon.getDiscountRate()).setScale(2, java.math.RoundingMode.HALF_UP);
-        }
-        // 标记已使用
+        UserCoupon userCoupon = findUnusedCoupon(userId, couponId);
+        Coupon coupon = loadUsableCoupon(couponId, orderAmount);
+        BigDecimal discount = couponDiscount(coupon, orderAmount);
         userCoupon.setStatus(1);
         userCoupon.setUseTime(LocalDateTime.now());
         userCouponMapper.updateById(userCoupon);
+        increaseUsedCount(coupon);
         return discount;
+    }
+
+    /**
+     * 试算优惠券，不改变使用状态。
+     */
+    public BigDecimal previewCoupon(Long couponId, BigDecimal orderAmount, Long userId) {
+        findUnusedCoupon(userId, couponId);
+        Coupon coupon = loadUsableCoupon(couponId, orderAmount);
+        return couponDiscount(coupon, orderAmount);
     }
 
     /**
@@ -195,30 +190,67 @@ public class MarketingService {
      */
     @Transactional(rollbackFor = Exception.class)
     public BigDecimal useCouponInternal(Long couponId, BigDecimal orderAmount, Long userId) {
+        UserCoupon userCoupon = findUnusedCoupon(userId, couponId);
+        Coupon coupon = loadUsableCoupon(couponId, orderAmount);
+        BigDecimal discount = couponDiscount(coupon, orderAmount);
+        userCoupon.setStatus(1);
+        userCoupon.setUseTime(LocalDateTime.now());
+        userCouponMapper.updateById(userCoupon);
+        increaseUsedCount(coupon);
+        return discount;
+    }
+
+    private UserCoupon findUnusedCoupon(Long userId, Long couponId) {
         UserCoupon userCoupon = userCouponMapper.selectOne(
                 new LambdaQueryWrapper<UserCoupon>()
                         .eq(UserCoupon::getUserId, userId)
                         .eq(UserCoupon::getCouponId, couponId)
-                        .eq(UserCoupon::getStatus, 0));
+                        .eq(UserCoupon::getStatus, 0)
+                        .last("LIMIT 1"));
         if (userCoupon == null) {
             throw new BizException(ErrorCode.COUPON_NOT_FOUND);
         }
+        return userCoupon;
+    }
+
+    private Coupon loadUsableCoupon(Long couponId, BigDecimal orderAmount) {
         Coupon coupon = couponMapper.selectById(couponId);
-        if (coupon.getEndTime().isBefore(LocalDateTime.now())) {
+        if (coupon == null) {
+            throw new BizException(ErrorCode.COUPON_NOT_FOUND);
+        }
+        if (coupon.getEndTime() != null && coupon.getEndTime().isBefore(LocalDateTime.now())) {
             throw new BizException(ErrorCode.COUPON_EXPIRED);
         }
-        if (orderAmount.compareTo(coupon.getMinAmount()) < 0) {
+        if (coupon.getMinAmount() != null && orderAmount.compareTo(coupon.getMinAmount()) < 0) {
             throw new BizException(ErrorCode.COUPON_NOT_MEET);
         }
+        return coupon;
+    }
+
+    private BigDecimal couponDiscount(Coupon coupon, BigDecimal orderAmount) {
         BigDecimal discount = BigDecimal.ZERO;
-        switch (coupon.getType()) {
-            case 0, 2 -> discount = coupon.getDiscountAmount();
-            case 1 -> discount = orderAmount.multiply(coupon.getDiscountRate()).setScale(2, java.math.RoundingMode.HALF_UP);
+        int type = coupon.getType() == null ? -1 : coupon.getType();
+        switch (type) {
+            case 0, 2 -> discount = coupon.getDiscountAmount() == null ? BigDecimal.ZERO : coupon.getDiscountAmount();
+            case 1 -> {
+                BigDecimal rate = coupon.getDiscountRate() == null ? BigDecimal.ZERO : coupon.getDiscountRate();
+                discount = orderAmount.multiply(BigDecimal.ONE.subtract(rate))
+                        .setScale(2, java.math.RoundingMode.HALF_UP);
+            }
+            default -> discount = BigDecimal.ZERO;
         }
-        userCoupon.setStatus(1);
-        userCoupon.setUseTime(LocalDateTime.now());
-        userCouponMapper.updateById(userCoupon);
+        if (discount.compareTo(BigDecimal.ZERO) < 0) {
+            discount = BigDecimal.ZERO;
+        }
+        if (discount.compareTo(orderAmount) > 0) {
+            discount = orderAmount;
+        }
         return discount;
+    }
+
+    private void increaseUsedCount(Coupon coupon) {
+        coupon.setUsedCount(coupon.getUsedCount() == null ? 1 : coupon.getUsedCount() + 1);
+        couponMapper.updateById(coupon);
     }
 
     // ==================== 红包管理 ====================
@@ -287,7 +319,24 @@ public class MarketingService {
             wrapper.eq(UserRedPacket::getStatus, status);
         }
         wrapper.orderByDesc(UserRedPacket::getCreateTime);
-        return userRedPacketMapper.selectList(wrapper);
+        List<UserRedPacket> records = userRedPacketMapper.selectList(wrapper);
+        if (records.isEmpty()) {
+            return records;
+        }
+        List<Long> packetIds = records.stream().map(UserRedPacket::getRedPacketId).distinct().toList();
+        Map<Long, RedPacket> packets = redPacketMapper.selectBatchIds(packetIds).stream()
+                .collect(Collectors.toMap(RedPacket::getId, packet -> packet, (left, right) -> left));
+        for (UserRedPacket record : records) {
+            RedPacket packet = packets.get(record.getRedPacketId());
+            if (packet == null) {
+                continue;
+            }
+            record.setName(packet.getName());
+            record.setAmount(packet.getAmount());
+            record.setMinAmount(packet.getMinAmount());
+            record.setEndTime(packet.getEndTime());
+        }
+        return records;
     }
 
     /**
@@ -328,7 +377,8 @@ public class MarketingService {
                 new LambdaQueryWrapper<UserRedPacket>()
                         .eq(UserRedPacket::getUserId, userId)
                         .eq(UserRedPacket::getRedPacketId, redPacketId)
-                        .eq(UserRedPacket::getStatus, 0));
+                        .eq(UserRedPacket::getStatus, 0)
+                        .last("LIMIT 1"));
         if (userRedPacket == null) {
             throw new BizException("红包不存在或已使用");
         }
@@ -342,7 +392,41 @@ public class MarketingService {
         userRedPacket.setStatus(1);
         userRedPacket.setUseTime(LocalDateTime.now());
         userRedPacketMapper.updateById(userRedPacket);
-        return redPacket.getAmount();
+        return capAmount(redPacket.getAmount(), orderAmount);
+    }
+
+    public BigDecimal previewRedPacket(Long redPacketId, BigDecimal orderAmount, Long userId) {
+        UserRedPacket userRedPacket = userRedPacketMapper.selectOne(
+                new LambdaQueryWrapper<UserRedPacket>()
+                        .eq(UserRedPacket::getUserId, userId)
+                        .eq(UserRedPacket::getRedPacketId, redPacketId)
+                        .eq(UserRedPacket::getStatus, 0)
+                        .last("LIMIT 1"));
+        if (userRedPacket == null) {
+            throw new BizException("红包不存在或已使用");
+        }
+        RedPacket redPacket = redPacketMapper.selectById(redPacketId);
+        if (redPacket == null) {
+            throw new BizException("红包不存在或已使用");
+        }
+        if (redPacket.getEndTime() != null && redPacket.getEndTime().isBefore(LocalDateTime.now())) {
+            throw new BizException(ErrorCode.COUPON_EXPIRED);
+        }
+        if (redPacket.getMinAmount() != null && orderAmount.compareTo(redPacket.getMinAmount()) < 0) {
+            throw new BizException("订单金额不满足红包使用条件，需满¥" + redPacket.getMinAmount());
+        }
+        return capAmount(redPacket.getAmount(), orderAmount);
+    }
+
+    private BigDecimal capAmount(BigDecimal amount, BigDecimal orderAmount) {
+        BigDecimal value = amount == null ? BigDecimal.ZERO : amount;
+        if (value.compareTo(BigDecimal.ZERO) < 0) {
+            return BigDecimal.ZERO;
+        }
+        if (orderAmount != null && value.compareTo(orderAmount) > 0) {
+            return orderAmount;
+        }
+        return value;
     }
 
     // ==================== 满减管理 ====================
@@ -473,6 +557,14 @@ public class MarketingService {
         if (remainStock == null || remainStock < 0) {
             throw new BizException(ErrorCode.SECKILL_NOT_ENOUGH);
         }
+        int stockRows = seckillMapper.update(null, new LambdaUpdateWrapper<SeckillActivity>()
+                .eq(SeckillActivity::getId, activityId)
+                .setSql("available_stock = available_stock - 1")
+                .apply("available_stock > 0"));
+        if (stockRows <= 0) {
+            redisTemplate.opsForValue().increment(stockKey);
+            throw new BizException(ErrorCode.SECKILL_NOT_ENOUGH);
+        }
 
         // 4. 记录用户已购
         redisUtil.increment(userKey);
@@ -480,14 +572,18 @@ public class MarketingService {
 
         // 5. 异步创建订单（MQ削峰）
         try {
-            String msg = String.format("{\"userId\":%d,\"activityId\":%d,\"skuId\":%d,\"quantity\":1,\"seckillPrice\":%s}",
+            String msg = String.format(
+                    "{\"userId\":%d,\"activityId\":%d,\"skuId\":%d,\"quantity\":1,\"seckillPrice\":%s,\"storeId\":%s}",
                     userId, activityId,
                     activity.getSkuId(),
-                    activity.getSeckillPrice().toString());
+                    activity.getSeckillPrice().toString(),
+                    activity.getStoreId() == null ? "null" : activity.getStoreId().toString());
             rocketMQTemplate.convertAndSend(MqConst.TOPIC_SECKILL, msg);
         } catch (Exception e) {
-            // MQ发送失败，回补Redis库存
             redisTemplate.opsForValue().increment(stockKey);
+            seckillMapper.update(null, new LambdaUpdateWrapper<SeckillActivity>()
+                    .eq(SeckillActivity::getId, activityId)
+                    .setSql("available_stock = available_stock + 1"));
             redisUtil.decrement(userKey);
             log.warn("秒杀MQ发送失败, userId={}, activityId={}", userId, activityId, e);
             throw new BizException("系统繁忙，请稍后重试");
@@ -509,6 +605,16 @@ public class MarketingService {
         redisUtil.set(RedisKeyConst.SECKILL_STOCK + activityId, String.valueOf(stock));
         redisUtil.set(RedisKeyConst.SECKILL_FLAG + activityId, "1");
         log.info("秒杀库存已预热, activityId={}, stock={}", activityId, stock);
+    }
+
+    /**
+     * 秒杀订单取消或创建失败时回补活动库存。
+     */
+    public void restoreSeckillStock(Long activityId) {
+        redisTemplate.opsForValue().increment(RedisKeyConst.SECKILL_STOCK + activityId);
+        seckillMapper.update(null, new LambdaUpdateWrapper<SeckillActivity>()
+                .eq(SeckillActivity::getId, activityId)
+                .setSql("available_stock = available_stock + 1"));
     }
 
     // ==================== 拼团管理 ====================
@@ -584,14 +690,18 @@ public class MarketingService {
         if (record.getStatus() != 0) {
             throw new BizException("订单状态不允许结算");
         }
-
-        // 更新状态为已结算
+        if (record.getCommission() == null || record.getCommission().signum() <= 0 || record.getDistributorId() == null) {
+            throw new BizException("佣金金额不正确");
+        }
+        R<Void> credited = userFeign.changeBalance(record.getDistributorId(), record.getCommission(), 1,
+                "DIST:" + recordId, "分销佣金");
+        if (credited == null || !credited.isSuccess()) {
+            throw new BizException(credited != null && credited.getMsg() != null ? credited.getMsg() : "佣金发放失败");
+        }
         record.setStatus(1);
         distributionRecordMapper.updateById(record);
-
-        // TODO: 调用财务服务发放佣金到分销员账户
-
-        log.info("分销佣金已结算: recordId={}, commission={}", recordId, record.getCommission());
+        log.info("分销佣金已发放, recordId={}, distributorId={}, commission={}",
+                recordId, record.getDistributorId(), record.getCommission());
     }
 
     // ==================== 预售管理 ====================
@@ -611,7 +721,6 @@ public class MarketingService {
     /**
      * 预售下单（支付定金）
      */
-    @Transactional
     public String presaleOrder(Long activityId) {
         Long userId = UserContext.requireUserId();
         PresaleActivity activity = presaleMapper.selectById(activityId);
@@ -627,31 +736,43 @@ public class MarketingService {
             throw new BizException("预售活动已结束");
         }
 
-        // 检查库存
-        if (activity.getSoldCount() >= activity.getTotalStock()) {
+        if (activity.getSoldCount() != null && activity.getTotalStock() != null
+                && activity.getSoldCount() >= activity.getTotalStock()) {
             throw new BizException("预售库存已售罄");
         }
-
-        // 更新预售库存（乐观锁）
-        int rows = presaleMapper.update(null,
-                new LambdaUpdateWrapper<PresaleActivity>()
-                        .eq(PresaleActivity::getId, activityId)
-                        .setSql("sold_count = sold_count + 1")
-                        .apply("sold_count < total_stock"));
+        int rows = presaleMapper.update(null, new LambdaUpdateWrapper<PresaleActivity>()
+                .setSql("sold_count = sold_count + 1")
+                .eq(PresaleActivity::getId, activityId)
+                .eq(PresaleActivity::getStatus, 1)
+                .apply("sold_count < total_stock"));
         if (rows <= 0) {
             throw new BizException("预售库存已售罄");
         }
+        R<Map<String, Object>> created;
+        try {
+            created = orderFeign.createPresaleDeposit(activityId, activity.getProductId(),
+                    activity.getDepositAmount(), activity.getActivityName());
+        } catch (RuntimeException ex) {
+            restorePresaleStock(activityId);
+            throw ex;
+        }
+        if (created == null || !created.isSuccess() || created.getData() == null || created.getData().get("orderSn") == null) {
+            restorePresaleStock(activityId);
+            throw new BizException(created != null && created.getMsg() != null ? created.getMsg() : "预售订单创建失败");
+        }
+        return String.valueOf(created.getData().get("orderSn"));
+    }
 
-        // TODO: 创建预售订单，记录定金金额
-
-        log.info("预售下单成功: userId={}, activityId={}", userId, activityId);
-        return "PRESALE_SUCCESS_" + activityId + "_" + userId;
+    public void restorePresaleStock(Long activityId) {
+        presaleMapper.update(null, new LambdaUpdateWrapper<PresaleActivity>()
+                .setSql("sold_count = sold_count - 1")
+                .eq(PresaleActivity::getId, activityId)
+                .gt(PresaleActivity::getSoldCount, 0));
     }
 
     /**
      * 支付尾款
      */
-    @Transactional
     public void payFinalPayment(Long activityId, Long orderId) {
         PresaleActivity activity = presaleMapper.selectById(activityId);
         if (activity == null) {
@@ -665,10 +786,10 @@ public class MarketingService {
         if (now.isAfter(activity.getFinalPaymentEndTime())) {
             throw new BizException("尾款支付已结束");
         }
-
-        // TODO: 完成尾款支付，生成正式订单
-
-        log.info("尾款支付成功: orderId={}", orderId);
+        R<Void> opened = orderFeign.openFinalPayment(orderId, activityId, activity.getFinalPaymentAmount());
+        if (opened == null || !opened.isSuccess()) {
+            throw new BizException(opened != null && opened.getMsg() != null ? opened.getMsg() : "尾款支付打开失败");
+        }
     }
 
     // ==================== 组合套餐管理 ====================
@@ -697,10 +818,14 @@ public class MarketingService {
      */
     @Transactional
     public Long createCombo(ComboActivity combo, List<ComboProduct> products) {
+        if (combo == null) {
+            throw new BizException("套餐信息不能为空");
+        }
         combo.setStatus(1);
         comboMapper.insert(combo);
-
-        // 添加套餐商品
+        if (products == null) {
+            return combo.getId();
+        }
         for (ComboProduct product : products) {
             product.setComboId(combo.getId());
             comboProductMapper.insert(product);

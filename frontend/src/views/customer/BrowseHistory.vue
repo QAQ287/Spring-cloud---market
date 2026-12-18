@@ -71,12 +71,9 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getBrowseHistory } from '@/api/behavior'
-import { addToCart as addToCartApi } from '@/api/cart'
-import { useUserStore } from '@/stores/user'
+import { clearBrowseHistory, deleteBrowseHistory, getBrowseHistory } from '@/api/behavior'
 
 const router = useRouter()
-const userStore = useUserStore()
 
 const historyList = ref<any[]>([])
 const loading = ref(false)
@@ -150,30 +147,29 @@ const viewProduct = (item: any) => {
 }
 
 const addToCart = async (item: any) => {
-  if (!userStore.isLogin()) {
-    ElMessage.warning('请先登录')
-    router.push('/login')
-    return
-  }
+  ElMessage.info('请到商品详情选择规格后再加入购物车')
+  router.push(`/product/${item.productId}`)
+}
+
+const removeFromHistory = async (id: number) => {
   try {
-    await addToCartApi({ productId: item.productId, quantity: 1 })
-    ElMessage.success('已加入购物车')
+    await deleteBrowseHistory(id)
+    historyList.value = historyList.value.filter(item => item.id !== id)
+    ElMessage.success('已删除')
   } catch (error) {
     console.error(error)
   }
 }
 
-const removeFromHistory = async (id: number) => {
-  // TODO: 调用删除接口
-  historyList.value = historyList.value.filter(item => item.id !== id)
-  ElMessage.success('已删除')
-}
-
 const clearAllHistory = async () => {
-  // TODO: 调用清空接口
-  historyList.value = []
-  total.value = 0
-  ElMessage.success('已清空浏览记录')
+  try {
+    await clearBrowseHistory()
+    historyList.value = []
+    total.value = 0
+    ElMessage.success('已清空浏览记录')
+  } catch (error) {
+    console.error(error)
+  }
 }
 </script>
 

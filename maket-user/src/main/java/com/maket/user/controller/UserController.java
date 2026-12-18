@@ -160,4 +160,28 @@ public class UserController {
         userService.applyPenalty(id, commentBanned, orderBanned, purchaseLimit);
         return R.ok();
     }
+
+    @Operation(summary = "当前用户余额")
+    @GetMapping("/balance")
+    public R<BigDecimal> getBalance() {
+        return R.ok(userService.getMyBalance());
+    }
+
+    @Operation(summary = "余额变更（服务间）")
+    @PostMapping("/balance/change")
+    public R<Void> changeBalance(@RequestParam("userId") Long userId,
+                                 @RequestParam("amount") BigDecimal amount,
+                                 @RequestParam("direction") int direction,
+                                 @RequestParam("bizNo") String bizNo,
+                                 @RequestParam(value = "remark", required = false) String remark) {
+        userService.changeBalance(userId, amount, direction, bizNo, remark);
+        return R.ok();
+    }
+
+    @Operation(summary = "注销账号（服务间）")
+    @PutMapping("/internal/disable")
+    public R<Void> disableAccount(@RequestParam("userId") Long userId) {
+        userService.disableAccount(userId);
+        return R.ok();
+    }
 }

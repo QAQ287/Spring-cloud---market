@@ -5,7 +5,6 @@ import cn.hutool.core.util.StrUtil;
 import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.maket.common.constant.MqConst;
 import com.maket.common.constant.RedisKeyConst;
 import com.maket.common.annotation.ReadDataSource;
 import com.maket.common.exception.BizException;
@@ -17,12 +16,13 @@ import com.maket.product.entity.*;
 import com.maket.product.mapper.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.redisson.api.RLock;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -44,8 +44,8 @@ public class ProductService {
     private final ProductCategoryMapper categoryMapper;
     private final ProductBrandMapper brandMapper;
     private final ProductEvaluationMapper evaluationMapper;
+    private final FreightTemplateMapper freightTemplateMapper;
     private final RedisUtil redisUtil;
-    private final RocketMQTemplate rocketMQTemplate;
     private final AuditService auditService;
 
     private static final String NULL_MARKER = "__NULL__";
@@ -337,32 +337,32 @@ public class ProductService {
         if (remain == -2L) {
             throw new BizException("库存初始化失败");
         }
-        // 发送MQ异步同步DB库存扣减
-        try {
-            String msg = String.format("{\"skuId\":%d,\"count\":%d,\"type\":\"lock\"}", skuId, count);
-            rocketMQTemplate.convertAndSend(MqConst.TOPIC_STOCK_DEDUCT, msg);
-        } catch (Exception e) {
-            // MQ发送失败，回补Redis库存
+        int rows = skuMapper.lockStock(skuId, count);
+        if (rows <= 0) {
             DefaultRedisScript<Long> unlockScript = new DefaultRedisScript<>(UNLOCK_STOCK_LUA, Long.class);
             redisUtil.execute(unlockScript, Collections.singletonList(stockKey), String.valueOf(count));
-            log.error("锁定库存MQ发送失败, skuId={}, count={}", skuId, count, e);
-            throw new BizException("系统繁忙，请稍后重试");
+            throw new BizException(ErrorCode.STOCK_NOT_ENOUGH);
         }
         return true;
     }
 
     /**
-     * 释放库存（取消订单/超时） - Redis回补 + MQ异步同步DB
+     * 释放库存（取消订单/超时）。数据库没有对应锁定记录时不加 Redis，避免把库存加多。
      */
     public void unlockStock(Long skuId, int count) {
+        int rows = skuMapper.unlockStock(skuId, count);
+        if (rows <= 0) {
+            log.warn("DB无锁定库存可释放, skuId={}, count={}", skuId, count);
+            return;
+        }
         String stockKey = RedisKeyConst.PRODUCT_STOCK + skuId;
         DefaultRedisScript<Long> script = new DefaultRedisScript<>(UNLOCK_STOCK_LUA, Long.class);
-        redisUtil.execute(script, Collections.singletonList(stockKey), String.valueOf(count));
-        try {
-            String msg = String.format("{\"skuId\":%d,\"count\":%d,\"type\":\"unlock\"}", skuId, count);
-            rocketMQTemplate.convertAndSend(MqConst.TOPIC_STOCK_RELEASE, msg);
-        } catch (Exception e) {
-            log.error("释放库存MQ发送失败, skuId={}, count={}", skuId, count, e);
+        Long remain = redisUtil.execute(script, Collections.singletonList(stockKey), String.valueOf(count));
+        if (remain != null && remain == -2L) {
+            ProductSku sku = skuMapper.selectById(skuId);
+            if (sku != null && sku.getStock() != null) {
+                redisUtil.set(stockKey, String.valueOf(sku.getStock()));
+            }
         }
     }
 
@@ -371,14 +371,107 @@ public class ProductService {
      */
     @Transactional(rollbackFor = Exception.class)
     public void confirmStock(Long skuId, int count) {
-        skuMapper.confirmStock(skuId, count);
+        int rows = skuMapper.confirmStock(skuId, count);
+        if (rows <= 0) {
+            throw new BizException("确认库存失败");
+        }
         ProductSku sku = skuMapper.selectById(skuId);
         if (sku == null) {
             throw new BizException(ErrorCode.PRODUCT_NOT_FOUND);
         }
         spuMapper.addSales(sku.getSpuId(), count);
-        // 清除首页推荐缓存，让销量变化实时生效
         redisUtil.delete(RedisKeyConst.HOME_RECOMMEND);
+    }
+
+    /**
+     * 退款回补可售库存，并同步 Redis。
+     */
+    public void restoreStock(Long skuId, int count) {
+        int rows = skuMapper.restoreStock(skuId, count);
+        if (rows <= 0) {
+            throw new BizException("回补库存失败");
+        }
+        String stockKey = RedisKeyConst.PRODUCT_STOCK + skuId;
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>(UNLOCK_STOCK_LUA, Long.class);
+        Long remain = redisUtil.execute(script, Collections.singletonList(stockKey), String.valueOf(count));
+        if (remain != null && remain == -2L) {
+            ProductSku sku = skuMapper.selectById(skuId);
+            if (sku != null && sku.getStock() != null) {
+                redisUtil.set(stockKey, String.valueOf(sku.getStock()));
+            }
+        }
+    }
+
+    /**
+     * 下单计价使用的 SKU 快照。价格、店铺以数据库为准。
+     */
+    public Map<String, Object> getSkuQuote(Long skuId) {
+        ProductSku sku = skuMapper.selectById(skuId);
+        if (sku == null || (sku.getStatus() != null && sku.getStatus() != 1)) {
+            throw new BizException(ErrorCode.PRODUCT_NOT_FOUND);
+        }
+        ProductSpu spu = spuMapper.selectById(sku.getSpuId());
+        if (spu == null || spu.getStatus() == null || spu.getStatus() != 1) {
+            throw new BizException("商品已下架");
+        }
+        Map<String, Object> quote = new java.util.HashMap<>();
+        quote.put("skuId", sku.getId());
+        quote.put("spuId", sku.getSpuId());
+        quote.put("price", sku.getPrice());
+        quote.put("image", sku.getImage() != null ? sku.getImage() : spu.getMainImage());
+        quote.put("specValues", sku.getSpecValues());
+        quote.put("productName", spu.getName());
+        quote.put("storeId", spu.getStoreId());
+        quote.put("freightFee", lookupFreight(spu.getFreightTemplateId()));
+        return quote;
+    }
+
+    public List<FreightTemplate> listFreightTemplates() {
+        UserContext.requireMerchantOrAdmin();
+        return freightTemplateMapper.selectList(
+                new LambdaQueryWrapper<FreightTemplate>().eq(FreightTemplate::getStatus, 1));
+    }
+
+    public Long saveFreightTemplate(String name, BigDecimal fee) {
+        UserContext.requireMerchantOrAdmin();
+        if (name == null || name.isBlank() || fee == null || fee.signum() < 0) {
+            throw new BizException("运费模板参数不正确");
+        }
+        FreightTemplate template = new FreightTemplate();
+        template.setName(name);
+        template.setFee(fee.setScale(2, RoundingMode.HALF_UP));
+        template.setStatus(1);
+        long nextId = 1L;
+        List<FreightTemplate> existing = freightTemplateMapper.selectList(null);
+        if (existing != null) {
+            for (FreightTemplate item : existing) {
+                if (item.getId() != null && item.getId() >= nextId && item.getId() < Integer.MAX_VALUE) {
+                    nextId = item.getId() + 1;
+                }
+            }
+        }
+        template.setId(nextId);
+        freightTemplateMapper.insert(template);
+        return template.getId();
+    }
+
+    private BigDecimal lookupFreight(Integer templateId) {
+        if (templateId == null || templateId <= 0 || freightTemplateMapper == null) {
+            return BigDecimal.ZERO;
+        }
+        try {
+            FreightTemplate template = freightTemplateMapper.selectById(templateId.longValue());
+            if (template == null || template.getFee() == null) {
+                return BigDecimal.ZERO;
+            }
+            if (template.getStatus() != null && template.getStatus() != 1) {
+                return BigDecimal.ZERO;
+            }
+            return template.getFee().setScale(2, RoundingMode.HALF_UP);
+        } catch (Exception e) {
+            log.warn("读取运费模板失败, templateId={}", templateId, e);
+            return BigDecimal.ZERO;
+        }
     }
 
     /**

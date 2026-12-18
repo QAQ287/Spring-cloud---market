@@ -99,6 +99,8 @@ import { Wallet, Ticket, Star, Location, Document, Coin, Bell, Setting } from '@
 import { getPointsInfo } from '@/api/points'
 import { getUserCoupons } from '@/api/coupon'
 import { getFavoriteList } from '@/api/favorite'
+import { getOrderStats } from '@/api/order'
+import { getBrowseHistory } from '@/api/behavior'
 
 const router = useRouter()
 
@@ -132,7 +134,8 @@ onMounted(() => {
   loadPointsInfo()
   loadCouponCount()
   loadFavoriteCount()
-  // TODO: 加载订单统计和最近浏览
+  loadOrderStats()
+  loadRecentProducts()
 })
 
 const loadPointsInfo = async () => {
@@ -158,6 +161,38 @@ const loadFavoriteCount = async () => {
   try {
     const res = await getFavoriteList(1, 1, 0)
     favoriteCount.value = res.data?.total || 0
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+const loadOrderStats = async () => {
+  try {
+    const res = await getOrderStats()
+    const stats = res.data || {}
+    const counts: Record<number, number> = {
+      0: Number(stats.unpaid) || 0,
+      1: Number(stats.unshipped) || 0,
+      2: Number(stats.shipped) || 0,
+      3: Number(stats.completed) || 0
+    }
+    orderStatusList.forEach(item => {
+      item.count = counts[item.status] || 0
+    })
+  } catch (error) {
+    console.error(error)
+  }
+}
+
+const loadRecentProducts = async () => {
+  try {
+    const res = await getBrowseHistory(1, 4)
+    recentProducts.value = (res.data?.records || []).map((item: any) => ({
+      id: item.productId,
+      name: item.productName,
+      mainImage: item.productImage,
+      price: item.productPrice
+    }))
   } catch (error) {
     console.error(error)
   }

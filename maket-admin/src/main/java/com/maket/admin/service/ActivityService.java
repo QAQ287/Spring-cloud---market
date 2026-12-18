@@ -418,7 +418,14 @@ public class ActivityService {
                     result = marketingFeign.createFullReduction(params);
                     break;
                 case "combo":
-                    result = marketingFeign.createCombo(params);
+                    Map<String, Object> comboBody = new HashMap<>();
+                    if (params != null && params.containsKey("combo")) {
+                        comboBody.putAll(params);
+                    } else {
+                        comboBody.put("combo", params);
+                        comboBody.put("products", params == null ? java.util.List.of() : params.get("products"));
+                    }
+                    result = marketingFeign.createCombo(comboBody);
                     break;
                 case "distribution":
                     result = marketingFeign.createDistribution(params);
@@ -443,25 +450,25 @@ public class ActivityService {
         try {
             switch (activityType) {
                 case "coupon":
-                    marketingFeign.updateCouponStatus(id, status);
+                    marketingFeign.updateCouponStatus(id, toStatusCode(activityType, status));
                     break;
                 case "seckill":
-                    marketingFeign.updateSeckillStatus(id, status);
+                    marketingFeign.updateSeckillStatus(id, toStatusCode(activityType, status));
                     break;
                 case "group_buy":
-                    marketingFeign.updateGroupBuyStatus(id, status);
+                    marketingFeign.updateGroupBuyStatus(id, toStatusCode(activityType, status));
                     break;
                 case "presale":
-                    marketingFeign.updatePresaleStatus(id, status);
+                    marketingFeign.updatePresaleStatus(id, toStatusCode(activityType, status));
                     break;
                 case "full_reduction":
-                    marketingFeign.updateFullReductionStatus(id, status);
+                    marketingFeign.updateFullReductionStatus(id, toStatusCode(activityType, status));
                     break;
                 case "combo":
-                    marketingFeign.updateComboStatus(id, status);
+                    marketingFeign.updateComboStatus(id, toStatusCode(activityType, status));
                     break;
                 case "distribution":
-                    marketingFeign.updateDistributionStatus(id, status);
+                    marketingFeign.updateDistributionStatus(id, toStatusCode(activityType, status));
                     break;
                 default:
                     throw new IllegalArgumentException("不支持的活动类型: " + activityType);
@@ -469,6 +476,23 @@ public class ActivityService {
         } catch (Exception e) {
             log.error("更新活动状态失败 id={} type={}: {}", id, activityType, e.getMessage());
             throw new RuntimeException("更新活动状态失败: " + e.getMessage());
+        }
+    }
+
+    private Integer toStatusCode(String activityType, String status) {
+        if ("running".equals(status)) {
+            return 1;
+        }
+        if ("pending".equals(status)) {
+            return 0;
+        }
+        if ("ended".equals(status)) {
+            return "coupon".equals(activityType) ? 0 : 2;
+        }
+        try {
+            return Integer.valueOf(status);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("无效的活动状态");
         }
     }
 

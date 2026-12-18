@@ -169,10 +169,12 @@ public class CartService {
     /**
      * 结算后移除已购买的商品
      */
-    public void removeAfterOrder(List<Long> skuIds) {
-        Long userId = UserContext.requireUserId();
+    public void removeAfterOrder(Long userId, List<Long> skuIds) {
+        if (userId == null || skuIds == null || skuIds.isEmpty()) {
+            return;
+        }
         String cartKey = RedisKeyConst.CART_KEY + userId;
-        String[] keys = skuIds.stream().map(String::valueOf).toArray(String[]::new);
+        Object[] keys = skuIds.stream().map(String::valueOf).toArray();
         redisTemplate.opsForHash().delete(cartKey, keys);
     }
 }
